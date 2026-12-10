@@ -1,0 +1,7 @@
+{"boot": 1796893700000, "last": 5, "notices": [
+ {"seq": 1, "at": 1796893701000, "kind": "opened", "productId": "ENCHANTED_FIG_LOG", "flipId": "F1-1", "coins": 9996870.5, "message": "Buying 2389 ENCHANTED_FIG_LOG at 4184.5 (expect 1318597 profit)"},
+ {"seq": 2, "at": 1796893702000, "kind": "filled", "productId": "RED_GIFT", "flipId": "F1-2", "coins": 111005.4, "message": "Buy order for RED_GIFT filled: 6 items"},
+ {"seq": 3, "at": 1796893703000, "kind": "sold", "productId": "RED_GIFT", "flipId": "F1-2", "coins": 11755.2, "message": "Flipped RED_GIFT: 6 items, profit 11755 (sold)"},
+ {"seq": 4, "at": 1796893704000, "kind": "stopLoss", "productId": "WHALE_BAIT", "flipId": "F1-3", "coins": -120400.0, "message": "Stop-loss on WHALE_BAIT: 354 items, profit -120400 (stop-loss)"},
+ {"seq": 5, "at": 1796893705000, "kind": "control", "productId": null, "flipId": null, "coins": null, "message": "KILL SWITCH by someone: test"}
+]}

@@ -49,6 +49,34 @@ browser only), plus a name for the audit log. It is built into the backend: no s
 
 It refreshes every 5 seconds. Like the API, it listens on 127.0.0.1 only by default.
 
+## Minecraft mod
+
+Fabric 26.3 (Java 25), with Fabric API. Build it with `./gradlew build`; the jar is
+`minecraft-mod/build/libs/skybz-<version>+mc26.3.jar`. The mod runs on the same PC as the backend by default.
+
+First time in game: `/skybz token <ADMIN_TOKEN from .env>` (or paste it in the window's Settings page). The token is
+kept in `config/skybz/credentials.json`, apart from the other settings in `config/skybz/config.json`.
+
+- **Right Control** (rebindable under Controls → SkyBz) opens the window: **Overview** (Start / Pause / Stop /
+  Kill switch with a confirmation, equity, purse, committed coins, today's profit, open flips), **Orders** (buy and
+  sell progress, Stop buying), **Flips** (the backend's top 100, the ones being traded marked `*`), **Activity** and
+  **Settings** (address, token, audit name, overlay corner and rows, toasts, theme).
+- **Overlay** in a corner of the screen: mode and PAPER/LIVE, equity and its change, today's profit, slots and the first
+  open flips with buy (teal) and sell (green) progress. Toasts for sales, stop-losses, errors and kill switch changes.
+
+| Command | Does |
+|---|---|
+| `/skybz` | Opens the window (`/skybz orders`, `flips`, `activity`, `settings` open that page) |
+| `/skybz status` | Mode, equity, profit today and open flips in chat |
+| `/skybz start` / `pause` / `stop` | Controls the order manager |
+| `/skybz kill confirm [reason]` | Kill switch (plain `/skybz kill` only explains) |
+| `/skybz resetkill` | Lifts the kill switch; stays stopped |
+| `/skybz token <token>` / `url <url>` | Connection settings |
+| `/skybz hud on` / `off` | The overlay |
+
+Commands from the game are written to the audit log as your player name (or the Settings audit name), from
+`minecraft`. This version only talks to the backend: it sends nothing to Hypixel and never clicks in menus.
+
 ## Discord bot
 
 The bot is SkyBz's remote control. It answers **only you** (`BOT_OWNER_ID`) and anyone on `BOT_ALLOWED_USER_IDS`;

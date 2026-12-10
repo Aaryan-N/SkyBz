@@ -1,0 +1,117 @@
+package dev.skybz.client;
+
+import dev.skybz.client.config.ClientConfig;
+import dev.skybz.client.net.Api;
+import dev.skybz.client.net.BackendClient;
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.function.Supplier;
+
+/**
+ * Everything the in-game parts share: settings, the backend connection and the toast queue. Created once by the
+ * Fabric entry point; nothing here touches Minecraft (the platform passes in what it needs).
+ */
+public final class ClientContext {
+    /** A short message drawn by the HUD for a few seconds. */
+    public record Toast(String title, String body, Tone tone, long until) {}
+
+    public enum Tone {
+        GOOD,
+        BAD,
+        WARN,
+        INFO
+    }
+
+    public static final long TOAST_MS = 6_000;
+
+    private final Path configDir;
+    private final Supplier<String> playerName;
+    public final ClientConfig config;
+    public final BackendClient client;
+    /** Lines for the player's chat, written from any thread and printed by the game thread. */
+    public final ConcurrentLinkedQueue<String> chat = new ConcurrentLinkedQueue<>();
+    private final List<Toast> toasts = new ArrayList<>();
+
+    public ClientContext(Path configDir, Supplier<String> playerName) {
+        this(configDir, playerName, null);
+    }
+
+    /** With a given client (tests); null makes the real HTTP one. */
+    public ClientContext(Path configDir, Supplier<String> playerName, BackendClient client) {
+        this.configDir = configDir;
+        this.playerName = playerName;
+        this.config = ClientConfig.load(configDir);
+        this.client = client != null ? client : new BackendClient(this::settings);
+    }
+
+    public BackendClient.Settings settings() {
+        String op = config.operator;
+        if (op == null || op.isBlank()) {
+            String p = playerName.get();
+            op = p == null || p.isBlank() ? "minecraft" : p;
+        }
+        return new BackendClient.Settings(config.backendUrl, config.token, op);
+    }
+
+    public void start() {
+        client.start();
+    }
+
+    public void shutdown() {
+        client.stop();
+    }
+
+    /** Saves the settings; a failure is reported in chat rather than thrown at the game. */
+    public void save() {
+        try {
+            config.save(configDir);
+        } catch (IOException e) {
+            chat.add("Could not save settings: " + e.getMessage());
+        }
+    }
+
+    /** Called every client tick: turns new backend notices into toasts. */
+    public void tick(long now) {
+        Api.Notice n;
+        while ((n = client.newNotices.poll()) != null) {
+            Toast t = toastFor(n, now);
+            if (t != null && config.toasts) {
+                synchronized (toasts) {
+                    toasts.add(t);
+                    while (toasts.size() > 4) {
+                        toasts.remove(0);
+                    }
+                }
+            }
+        }
+        synchronized (toasts) {
+            toasts.removeIf(t -> t.until() <= now);
+        }
+    }
+
+    public List<Toast> toasts() {
+        synchronized (toasts) {
+            return List.copyOf(toasts);
+        }
+    }
+
+    /** The toast for a backend notice, or null when that kind is not shown. */
+    Toast toastFor(Api.Notice n, long now) {
+        String product = n.productId() == null ? "" : Format.product(n.productId());
+        double coins = n.coins() == null ? 0 : n.coins();
+        return switch (n.kind() == null ? "" : n.kind()) {
+            case "sold" -> new Toast("Flipped " + product, Format.signed(coins), coins >= 0 ? Tone.GOOD : Tone.BAD, now + TOAST_MS);
+            case "stopLoss" -> new Toast("Stop-loss: " + product, Format.signed(coins), Tone.BAD, now + TOAST_MS);
+            case "error" -> new Toast("SkyBz error", n.message(), Tone.BAD, now + TOAST_MS);
+            case "rejected" -> new Toast("Order refused", n.message(), Tone.WARN, now + TOAST_MS);
+            case "control" -> new Toast("SkyBz", n.message(), n.message() != null && n.message().toLowerCase().contains("kill") ? Tone.BAD
+                    : Tone.INFO, now + TOAST_MS);
+            case "opened" -> config.toastFills ? new Toast("Buying " + product, n.message(), Tone.INFO, now + TOAST_MS) : null;
+            case "filled" -> config.toastFills ? new Toast("Filled: " + product, n.message(), Tone.INFO, now + TOAST_MS) : null;
+            default -> null;
+        };
+    }
+}
