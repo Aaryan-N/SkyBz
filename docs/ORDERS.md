@@ -1,10 +1,11 @@
 # The order manager
 
 Code: `backend-rs/src/orders/`. The decisions (`manager.rs`) are pure and unit-tested; `engine.rs` runs them on
-every market update (~20 s) and saves the results; `paper.rs` is the simulated exchange.
+every market update (~20 s) and saves the results; `paper.rs` is the simulated exchange and `live.rs` hands
+actions to the in-game executor.
 
-**Dry run (paper trading) is the default and, for now, the only mode.** Turning it off is refused until the
-in-game executor exists.
+**Dry run (paper trading) is the default.** Live trading goes through the mod's executor (see the README's "Live
+trading" section) and is switched on only by an explicit `dryRun: false`.
 
 ## Controls
 
@@ -15,7 +16,8 @@ in-game executor exists.
 | `stop` | Touches nothing. Open orders stay as they are. The manager starts in this mode unless `ORDERS_AUTOSTART=true`. |
 | `kill` | **Kill switch.** Cancels every live order, claims everything filled, then does nothing until `resetKill`. Saved in Postgres, so it is still on after a restart. |
 | `resetKill` | Turns the kill switch off. The manager stays stopped until `start`. |
-| `dryRun` | `true` is accepted; `false` is refused (no live executor yet). |
+| `dryRun` | `false` goes live, `true` back to paper. Only while stopped with no open flips; live also needs the database and the executor connected (fresh heartbeat, in SkyBlock, Assist or Auto, purse read). Live never starts by itself. Each mode has its own risk limits (`risk` and `risk_live` settings). |
+| `resumeExecutor` | Clears an executor fault. The command that was in flight is dropped: an order being placed counts as not placed (Rejected); orders on the book wait for the next sync. |
 
 `POST /api/v1/control {"action": "...", "reason": "..."}`. Every call, refused ones included, goes to the audit log
 with the caller from the `X-Operator` and `X-Source` headers.
@@ -73,6 +75,32 @@ Invalid values are refused with the reasons.
 
 The paper account, open flips and settings are saved in Postgres after every update.
 
+## Live exchange
+
+`live.rs`. One command is with the executor at a time, sent again until answered; the manager marks each order
+`pending` until its answer, so nothing else is decided for that order meanwhile. While the executor is away or
+faulted, the engine decides nothing (prices move; nothing could be carried out).
+
+- **Answers become the paper exchange's events.** A "Filled: x/y" read before acting adds a `Filled`; a claim
+  larger than the unclaimed count adds the missing `Filled` first; then `Placed`, `Repriced`, `Cancelled`,
+  `Claimed`, `InstaSold` or `Rejected`. Claims made before a refusal still count.
+- **Reprices** are cancel + place in game (Hypixel has no edit). `bases[order]` = our order's amount minus the
+  in-game order's, so "Filled: x/y" in game reads as `base + x` of ours.
+- **Sync** (Manage Orders) every 60 s while orders are live, and when the mod counts a new "was filled!" message:
+  orders are matched by side, name, price (±0.05) and amount; new fills become events; one of ours missing twice in
+  a row is a fault.
+- **Faults** (no answer in 120 s, an *unknown* answer, a missing order, a restart with a command in flight) stop all
+  commands until `resumeExecutor`.
+- **Own orders.** Live orders are in the book the API shows, so for live flips the outbid and undercut checks use
+  the best price that is not ours (`competing_best`): a level at our price that holds only our order is skipped.
+- **Purse and equity** come from the executor's heartbeat (the SkyBlock sidebar); equity snapshots and the profit
+  page use the live account while live.
+- **Names.** The executor finds products by the name the game shows, from Hypixel's item list
+  (`/v2/resources/skyblock/items`), loaded at startup.
+
+Executor API (admin token): `POST /api/v1/executor/heartbeat`, `GET /api/v1/executor/next`,
+`POST /api/v1/executor/result` (409 when that command is no longer the one in flight).
+
 ## API
 
 | Endpoint | |
@@ -90,7 +118,7 @@ All of these need `X-Admin-Token`.
 
 ## Known limits
 
-- In live mode our own orders will be in the book the API shows. The "outbid" check must then leave our own order
-  out, or SkyBz would bid against itself. This is to be handled with the in-game executor.
+- The executor's Bazaar wording (menu titles, buttons, chat) is unverified in game: check it with record mode.
+- Fills between two syncs are found up to a minute late (sooner when Hypixel's "was filled!" message is seen).
 - One sell offer per flip at a time; a flip with more than 1B of items sells in several rounds.
 - The paper fill model is an estimate. Compare paper results with real fills before trusting them.

@@ -85,6 +85,7 @@ async fn main() {
     )
     .await;
     state.orders = Some(orders.clone());
+    tokio::spawn(provider::items::run(cfg.hypixel_base_url.clone(), orders.clone()));
     tokio::spawn(orders.run());
 
     let poller = Arc::new(provider::bazaar::BazaarPoller::new(&cfg.hypixel_base_url, market.clone(), points_tx));

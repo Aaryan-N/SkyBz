@@ -101,6 +101,9 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/notices", get(notices))
         .route("/audit", get(audit))
         .route("/logs", get(logs))
+        .route("/executor/heartbeat", post(executor_heartbeat))
+        .route("/executor/next", get(executor_next))
+        .route("/executor/result", post(executor_result))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
     Router::new()
         .route("/health", get(health))
@@ -258,6 +261,33 @@ async fn control(State(s): State<Arc<AppState>>, headers: HeaderMap, Json(req): 
     };
     match o.control(req, &actor(&headers)).await {
         Ok(c) => Json(serde_json::json!({"ok": true, "control": c})).into_response(),
+        Err(m) => refused(m),
+    }
+}
+
+// The in-game executor (the mod) polls these with the admin token.
+
+async fn executor_heartbeat(State(s): State<Arc<AppState>>, Json(hb): Json<crate::orders::live::Heartbeat>) -> Response {
+    match orders_of(&s) {
+        Ok(o) => Json(o.executor_heartbeat(hb).await).into_response(),
+        Err(r) => r,
+    }
+}
+
+async fn executor_next(State(s): State<Arc<AppState>>) -> Response {
+    match orders_of(&s) {
+        Ok(o) => Json(serde_json::json!({ "command": o.executor_next().await })).into_response(),
+        Err(r) => r,
+    }
+}
+
+async fn executor_result(State(s): State<Arc<AppState>>, Json(r): Json<crate::orders::live::ExecResult>) -> Response {
+    let o = match orders_of(&s) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    match o.executor_result(r).await {
+        Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
         Err(m) => refused(m),
     }
 }

@@ -5,8 +5,9 @@
 //! Without a database everything still works in memory, but nothing survives a restart, the kill switch included.
 
 use super::config::{Control, RiskConfig, RunMode};
+use super::live::{Command, ExecResult, Heartbeat, LiveExchange, LiveState};
 use super::manager::Manager;
-use super::model::{Flip, Notice};
+use super::model::{Action, Flip, Notice, OrderState, Side};
 use super::paper::PaperExchange;
 use crate::market::model::Snapshot;
 use crate::market::state::MarketState;
@@ -24,8 +25,23 @@ const EQUITY_EVERY_MS: i64 = 300_000;
 pub struct Engine {
     pub manager: Manager,
     pub paper: PaperExchange,
+    pub live: LiveExchange,
+    /// The risk limits of the mode not in use (the manager holds the active ones): paper and live keep their own.
+    other_risk: RiskConfig,
     last_equity_at: i64,
     logged_seq: u64,
+    /// Logged "waiting for the executor" once per outage.
+    waiting_logged: bool,
+}
+
+fn action_flip_id(a: &Action) -> &str {
+    match a {
+        Action::Place { flip_id, .. }
+        | Action::Reprice { flip_id, .. }
+        | Action::Cancel { flip_id, .. }
+        | Action::Claim { flip_id, .. }
+        | Action::InstaSell { flip_id, .. } => flip_id,
+    }
 }
 
 pub struct Orders {
@@ -45,7 +61,7 @@ pub struct Actor {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ControlRequest {
-    /// start, pause, stop, kill, resetKill, dryRun
+    /// start, pause, stop, kill, resetKill, dryRun, resumeExecutor
     pub action: String,
     pub value: Option<bool>,
     pub reason: Option<String>,
@@ -63,6 +79,8 @@ impl Orders {
     ) -> Arc<Orders> {
         let mut control = Control::default();
         let mut risk = RiskConfig::default();
+        let mut risk_live = RiskConfig::live_default();
+        let mut live_state = LiveState::default();
         let mut paper = PaperExchange::new(starting_purse, fill_factor);
         let mut flips = Vec::new();
         if let Some(d) = db.as_ref().filter(|d| d.available()) {
@@ -71,6 +89,12 @@ impl Orders {
             }
             if let Ok(Some(v)) = repo::get_setting(d, "risk").await {
                 risk = serde_json::from_value(v).unwrap_or_default();
+            }
+            if let Ok(Some(v)) = repo::get_setting(d, "risk_live").await {
+                risk_live = serde_json::from_value(v).unwrap_or_else(|_| RiskConfig::live_default());
+            }
+            if let Ok(Some(v)) = repo::get_setting(d, "live").await {
+                live_state = serde_json::from_value(v).unwrap_or_default();
             }
             if let Ok(Some(v)) = repo::get_setting(d, "paper").await {
                 if let Ok(p) = serde_json::from_value::<PaperExchange>(v) {
@@ -85,22 +109,36 @@ impl Orders {
         } else {
             tracing::warn!(target: "ORDERS", "No database: orders, profit and the kill switch are kept in memory only");
         }
-        // Live trading is not built yet: always paper.
-        control.dry_run = true;
+        // Without a database there is no record of live orders, so live trading stays off. Live mode never starts
+        // on its own: the executor has to connect and someone has to press Start.
+        if db.as_ref().is_none_or(|d| !d.available()) {
+            control.dry_run = true;
+        }
+        let autostart = autostart && control.dry_run;
         control.mode = if autostart && !control.killed { RunMode::Running } else { RunMode::Stopped };
-        let mut manager = Manager::new(control, risk, flipper);
+        let (active, other) = if control.dry_run { (risk, risk_live) } else { (risk_live, risk) };
+        let mut manager = Manager::new(control, active, flipper);
         let n = flips.len();
         manager.restore(flips);
         let c = &manager.control;
         tracing::info!(
             target: "ORDERS",
-            "Order manager {:?}{}, paper purse {:.0}, {} open flip(s)",
+            "Order manager {:?}{}, {}, paper purse {:.0}, {} open flip(s)",
             c.mode,
             if c.killed { " (KILL SWITCH ON)" } else { "" },
+            if c.dry_run { "PAPER" } else { "LIVE (waiting for the in-game executor)" },
             paper.purse,
             n
         );
-        Arc::new(Orders { inner: Mutex::new(Engine { manager, paper, last_equity_at: 0, logged_seq: 0 }), market, db })
+        let mut live = LiveExchange::new(live_state);
+        if !manager.control.dry_run && !manager.pending_orders().is_empty() {
+            live.fault("the backend restarted while a command was with the executor; check Manage Orders in game, then resume".into());
+        }
+        Arc::new(Orders {
+            inner: Mutex::new(Engine { manager, paper, live, other_risk: other, last_equity_at: 0, logged_seq: 0, waiting_logged: false }),
+            market,
+            db,
+        })
     }
 
     fn db(&self) -> Option<&Database> {
@@ -123,6 +161,10 @@ impl Orders {
         }
         let opps = self.market.flips();
         let now = now_ms();
+        if !e.manager.control.dry_run {
+            self.step_live(e, now, &snap, &opps).await;
+            return;
+        }
         let tax = e.manager.flipper;
         for ev in e.paper.advance(&snap) {
             e.manager.on_event(ev, now);
@@ -143,6 +185,35 @@ impl Orders {
         self.save(e, now, &snap).await;
     }
 
+    /// Live: the manager's actions become commands for the executor. Nothing is decided while the executor is away
+    /// or faulted (prices move, and nothing could be carried out anyway).
+    async fn step_live(&self, e: &mut Engine, now: i64, snap: &Snapshot, opps: &[crate::score::Opportunity]) {
+        if !e.live.ready(now) {
+            if !e.waiting_logged {
+                e.waiting_logged = true;
+                let why = e.live.state.fault.clone().unwrap_or_else(|| "the in-game executor is not connected".into());
+                tracing::warn!(target: "EXECUTOR", "Live trading is waiting: {}", why);
+            }
+            self.save(e, now, snap).await;
+            return;
+        }
+        e.waiting_logged = false;
+        // One command per order at a time: the manager marks each order pending until its answer comes back.
+        if e.live.queued() == 0 {
+            let purse = e.live.purse().unwrap_or(0.0);
+            let actions = e.manager.tick(now, snap, opps, purse);
+            for a in &actions {
+                let Some(f) = e.manager.flip(action_flip_id(a)).cloned() else { continue };
+                let name = e.live.name(&f.product_id);
+                tracing::info!(target: "EXECUTOR", "Queued {:?}", a);
+                e.live.enqueue(a, &f, &name, now);
+            }
+        }
+        let have_live = e.manager.open_flips().any(|f| f.live_orders() > 0);
+        e.live.maybe_sync(now, have_live);
+        self.save(e, now, snap).await;
+    }
+
     async fn save(&self, e: &mut Engine, now: i64, snap: &Snapshot) {
         for n in e.manager.notices_since(e.logged_seq) {
             tracing::info!(target: "ORDERS", "{}", n.message);
@@ -158,10 +229,22 @@ impl Orders {
                 tracing::warn!(target: "DATABASE", "Could not save the paper account: {}", crate::log::sanitize(&err));
             }
         }
+        if e.live.dirty {
+            e.live.dirty = false;
+            if let Ok(v) = serde_json::to_value(&e.live.state) {
+                if let Err(err) = repo::put_setting(db, "live", &v, "engine", now).await {
+                    tracing::warn!(target: "DATABASE", "Could not save the live exchange state: {}", crate::log::sanitize(&err));
+                }
+            }
+        }
         if now - e.last_equity_at >= EQUITY_EVERY_MS {
-            e.last_equity_at = now;
-            let inv = inventory_value(e.manager.open_flips(), snap, e.manager.flipper);
-            let _ = repo::insert_equity(db, now, true, e.paper.purse, e.paper.locked(), inv).await;
+            let (paper, purse, locked) = account(e);
+            // Live equity needs the purse from the game; skip the snapshot while it is unknown.
+            if paper || e.live.purse().is_some() {
+                e.last_equity_at = now;
+                let inv = inventory_value(e.manager.open_flips(), snap, e.manager.flipper);
+                let _ = repo::insert_equity(db, now, paper, purse, locked, inv).await;
+            }
         }
     }
 
@@ -226,16 +309,46 @@ impl Orders {
                 }
             }
             "dryRun" => match req.value {
-                Some(true) => Ok(()),
-                Some(false) => Err("live trading needs the in-game executor, which is not built yet; SkyBz stays in paper mode".into()),
+                Some(v) => switch_mode(&mut e, v, now, self.db().is_some()),
                 None => Err("dryRun needs a value (true or false)".into()),
             },
+            "resumeExecutor" => {
+                if e.live.state.fault.is_some() {
+                    e.live.resume();
+                    // Whatever was in flight was dropped: orders on the book wait for the next sync; an order that
+                    // was being placed is taken as not placed (check Manage Orders for a stray one).
+                    for (fid, oid, placing) in e.manager.pending_orders() {
+                        if placing {
+                            e.manager.on_event(
+                                super::model::Event::Rejected {
+                                    flip_id: fid,
+                                    order_id: oid,
+                                    reason: "not confirmed before the executor stopped".into(),
+                                },
+                                now,
+                            );
+                        } else {
+                            e.manager.release(&fid, &oid);
+                        }
+                    }
+                    Ok(())
+                } else {
+                    Err("the executor has no fault to clear".into())
+                }
+            }
             other => Err(format!("unknown action '{}'", other)),
         };
         let new = e.manager.control.clone();
         if result.is_ok() && new != old {
             let msg = match req.action.as_str() {
                 "kill" => format!("KILL SWITCH by {}: {}", actor.name, new.kill_reason.clone().unwrap_or_default()),
+                "dryRun" if !new.dry_run => format!(
+                    "LIVE TRADING switched on by {} (limits: {} budget, {} orders)",
+                    actor.name,
+                    new_budget(&e),
+                    e.manager.risk.max_open_orders
+                ),
+                "dryRun" => format!("Back to paper trading, by {}", actor.name),
                 a => format!("{} by {} (now {:?})", a, actor.name, new.mode),
             };
             e.manager.notify(now, "control", None, None, msg);
@@ -262,16 +375,25 @@ impl Orders {
         let mut e = self.inner.lock().await;
         let old = e.manager.risk.clone();
         let result = if problems.is_empty() { Ok(()) } else { Err(problems.join("; ")) };
+        let key = if e.manager.control.dry_run { "risk" } else { "risk_live" };
         if result.is_ok() {
             e.manager.risk = risk.clone();
             if let (Some(db), Ok(v)) = (self.db(), serde_json::to_value(&risk)) {
-                if let Err(err) = repo::put_setting(db, "risk", &v, &actor.name, now_ms()).await {
+                if let Err(err) = repo::put_setting(db, key, &v, &actor.name, now_ms()).await {
                     tracing::warn!(target: "DATABASE", "Could not save risk settings: {}", crate::log::sanitize(&err));
                 }
             }
         }
         drop(e);
-        self.audit(actor, "risk.update", None, serde_json::to_value(&old).ok(), serde_json::to_value(&risk).ok(), &result).await;
+        self.audit(
+            actor,
+            if key == "risk" { "risk.update" } else { "risk.update.live" },
+            None,
+            serde_json::to_value(&old).ok(),
+            serde_json::to_value(&risk).ok(),
+            &result,
+        )
+        .await;
         result.map(|_| risk)
     }
 
@@ -290,16 +412,36 @@ impl Orders {
         let e = self.inner.lock().await;
         let snap = self.market.snapshot();
         let inv = inventory_value(e.manager.open_flips(), &snap, e.manager.flipper);
-        let p = &e.paper;
+        let (paper, purse, locked) = account(&e);
+        let started = if paper { e.paper.started_with } else { e.live.state.started_with };
+        let now = now_ms();
+        let hb = e.live.heartbeat.as_ref();
         json!({
             "manager": e.manager.summary(),
+            // The account in use: the paper account, or the real purse as the executor last read it.
             "paper": {
-                "purse": p.purse,
-                "locked": p.locked(),
+                "live": !paper,
+                "purse": purse,
+                "locked": locked,
                 "inventory": inv,
-                "equity": p.purse + p.locked() + inv,
-                "startedWith": p.started_with,
-                "fillFactor": p.fill_factor,
+                "equity": purse + locked + inv,
+                "startedWith": started,
+                "fillFactor": e.paper.fill_factor,
+            },
+            "riskProfile": if paper { "paper" } else { "live" },
+            "executor": {
+                "connected": e.live.connected(now),
+                "ready": e.live.ready(now),
+                "fault": e.live.state.fault,
+                "queued": e.live.queued(),
+                "lastSeen": hb.map(|(_, at)| *at),
+                "mode": hb.map(|(h, _)| h.mode.clone()),
+                "player": hb.and_then(|(h, _)| h.player.clone()),
+                "purse": hb.and_then(|(h, _)| h.purse),
+                "cookie": hb.and_then(|(h, _)| h.cookie),
+                "skyblock": hb.map(|(h, _)| h.skyblock),
+                "message": hb.and_then(|(h, _)| h.message.clone()),
+                "version": hb.map(|(h, _)| h.version.clone()),
             },
         })
     }
@@ -322,14 +464,164 @@ impl Orders {
     pub async fn profit(&self) -> Result<Value, String> {
         let db = self.db().ok_or("profit history needs the database")?;
         let now = now_ms();
-        let mut p = repo::profit(db, true, now).await?;
-        p["equity"] = Value::Array(repo::equity_since(db, true, now - 7 * 86_400_000).await?);
+        let paper = self.inner.lock().await.manager.control.dry_run;
+        let mut p = repo::profit(db, paper, now).await?;
+        p["equity"] = Value::Array(repo::equity_since(db, paper, now - 7 * 86_400_000).await?);
         Ok(p)
+    }
+
+    /// Product id → in-game name, from Hypixel's item list.
+    pub async fn set_names(&self, names: std::collections::HashMap<String, String>) {
+        self.inner.lock().await.live.names = names;
+    }
+
+    // --- the in-game executor -------------------------------------------------------------------------------------
+
+    /// The executor's heartbeat; answers with what the backend wants from it.
+    pub async fn executor_heartbeat(&self, hb: Heartbeat) -> Value {
+        let mut e = self.inner.lock().await;
+        let now = now_ms();
+        let was = e.live.connected(now);
+        e.live.heartbeat(hb, now);
+        let is = e.live.connected(now);
+        if was != is && !e.manager.control.dry_run {
+            let msg = if is { "In-game executor connected" } else { "In-game executor disconnected" };
+            e.manager.notify(now, "control", None, None, msg.into());
+        }
+        let c = &e.manager.control;
+        json!({
+            "live": !c.dry_run,
+            "mode": c.mode,
+            "killed": c.killed,
+            "fault": e.live.state.fault,
+            "queued": e.live.queued(),
+        })
+    }
+
+    /// The command the executor should carry out now, if any. Paper mode never sends any.
+    pub async fn executor_next(&self) -> Option<Command> {
+        let mut e = self.inner.lock().await;
+        if e.manager.control.dry_run {
+            return None;
+        }
+        let now = now_ms();
+        let had_fault = e.live.state.fault.is_some();
+        let c = e.live.next(now);
+        if !had_fault {
+            if let Some(why) = e.live.state.fault.clone() {
+                tracing::error!(target: "EXECUTOR", "{}", why);
+                e.manager.notify(now, "error", None, None, format!("Executor stopped: {}", why));
+                self.save(&mut e, now, &self.market.snapshot()).await;
+            }
+        }
+        c
+    }
+
+    /// The executor's answer to a command: becomes order events, then the manager decides what comes next.
+    pub async fn executor_result(&self, r: ExecResult) -> Result<(), String> {
+        let mut e = self.inner.lock().await;
+        let now = now_ms();
+        let Some(c) = e.live.take_inflight(r.seq) else {
+            return Err(format!("command {} is not the one in flight", r.seq));
+        };
+        tracing::info!(
+            target: "EXECUTOR",
+            "{} {} → {}{}",
+            c.kind,
+            c.name.as_deref().unwrap_or(""),
+            r.outcome,
+            r.reason.as_deref().map(|x| format!(" ({})", x)).unwrap_or_default()
+        );
+        let flip = c.flip_id.as_deref().and_then(|id| e.manager.flip(id)).cloned();
+        let open: Vec<Flip> = e.manager.open_flips().cloned().collect();
+        let refs: Vec<&Flip> = open.iter().collect();
+        let mut notes = Vec::new();
+        let events = e.live.translate(&c, &r, flip.as_ref(), &refs, &mut notes);
+        for ev in events {
+            e.manager.on_event(ev, now);
+        }
+        for (kind, msg) in notes {
+            tracing::warn!(target: "EXECUTOR", "{}", msg);
+            e.manager.notify(now, kind, flip.as_ref(), None, msg);
+        }
+        // Follow-ups (claim after a fill, list after a claim) are queued at once rather than at the next update.
+        self.step(&mut e).await;
+        Ok(())
     }
 
     pub async fn audit_log(&self, limit: i64) -> Result<Vec<Value>, String> {
         repo::recent_audit(self.db().ok_or("the audit log needs the database")?, limit).await
     }
+}
+
+/// Which account is in use and its purse and coins in buy orders: the paper account, or the real purse with the coins
+/// held by our live buy orders (Hypixel takes them from the purse when the order is placed).
+fn account(e: &Engine) -> (bool, f64, f64) {
+    if e.manager.control.dry_run {
+        return (true, e.paper.purse, e.paper.locked());
+    }
+    let locked = e
+        .manager
+        .open_flips()
+        .filter(|f| f.buy.state == OrderState::Open && f.buy.side == Side::Buy)
+        .map(|f| f.buy.remaining() as f64 * f.buy.price)
+        .sum();
+    (false, e.live.purse().unwrap_or(0.0), locked)
+}
+
+fn new_budget(e: &Engine) -> String {
+    let b = e.manager.risk.budget_cap;
+    if b >= 1e6 {
+        format!("{:.1}M", b / 1e6)
+    } else {
+        format!("{:.0}", b)
+    }
+}
+
+/// Paper ⇄ live. Only with nothing open (flips carry the mode they were opened in), stopped, and for live the
+/// executor connected. Each mode keeps its own risk limits; live starts from the conservative set.
+fn switch_mode(e: &mut Engine, dry_run: bool, now: i64, has_db: bool) -> Result<(), String> {
+    let c = &e.manager.control;
+    if c.dry_run == dry_run {
+        return Ok(());
+    }
+    let open = e.manager.open_flips().count();
+    if open > 0 {
+        return Err(format!(
+            "{} {} flip(s) are still open; pause and let them finish, or stop buying on them, before switching",
+            open,
+            if c.dry_run { "paper" } else { "live" }
+        ));
+    }
+    if c.mode != RunMode::Stopped {
+        return Err("stop SkyBz before switching between paper and live".into());
+    }
+    if !dry_run {
+        if c.killed {
+            return Err("the kill switch is on".into());
+        }
+        if !has_db {
+            return Err("live trading needs the database (open orders must survive a restart)".into());
+        }
+        if !e.live.connected(now) {
+            return Err(
+                "the in-game executor is not connected: open Minecraft with the SkyBz mod, join SkyBlock and set the executor to assist or auto"
+                    .into(),
+            );
+        }
+        if e.live.state.fault.is_some() {
+            return Err("the executor has a fault; resume it first".into());
+        }
+        let Some(purse) = e.live.purse() else {
+            return Err("the executor has not read your purse yet (it needs the SkyBlock sidebar)".into());
+        };
+        e.live.state.started_with = purse;
+    }
+    e.live.clear();
+    e.live.dirty = true;
+    std::mem::swap(&mut e.manager.risk, &mut e.other_risk);
+    e.manager.control.dry_run = dry_run;
+    Ok(())
 }
 
 /// What everything bought and not yet sold would fetch if sold into the buy orders now (after tax), plus coins from

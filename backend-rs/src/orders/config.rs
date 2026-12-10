@@ -22,7 +22,8 @@ pub struct Control {
     pub killed: bool,
     pub kill_reason: Option<String>,
     pub killed_at: Option<i64>,
-    /// Paper trading. The default, and the only mode until the in-game executor exists.
+    /// Paper trading (the default). Live trading needs the in-game executor connected and is switched on only by an
+    /// explicit command with no flips open.
     pub dry_run: bool,
 }
 
@@ -98,6 +99,32 @@ impl Default for RiskConfig {
 }
 
 impl RiskConfig {
+    /// The starting limits for live trading: small and slow on purpose. Real coins are at stake, the executor is new
+    /// and every action is a click in Hypixel's menus. At most 10M in play, 3 orders, one new flip per update, wider
+    /// margins, a tighter stop-loss and fewer, slower reprices. Raise them from the dashboard once fills look right.
+    pub fn live_default() -> RiskConfig {
+        RiskConfig {
+            budget_cap: 10_000_000.0,
+            per_item_cap: 2_500_000.0,
+            max_open_orders: 3,
+            whitelist: Vec::new(),
+            blacklist: Vec::new(),
+            min_items_per_hour: 60.0,
+            min_margin: 0.04,
+            max_risk: 0.2,
+            min_order_coins: 250_000.0,
+            stop_loss_pct: 0.06,
+            loss_cooldown_minutes: 180.0,
+            product_cooldown_minutes: 15.0,
+            max_buy_hours: 3.0,
+            max_sell_hours: 12.0,
+            reprice_interval_seconds: 60.0,
+            max_reprices: 10,
+            max_new_per_update: 1,
+            daily_buy_cap: 50_000_000.0,
+        }
+    }
+
     /// Problems with the values, in plain words. Empty when valid.
     pub fn validate(&self) -> Vec<String> {
         let mut p = Vec::new();
@@ -164,6 +191,9 @@ mod tests {
     #[test]
     fn defaults_are_valid_and_safe() {
         assert!(RiskConfig::default().validate().is_empty());
+        let live = RiskConfig::live_default();
+        assert!(live.validate().is_empty());
+        assert!(live.budget_cap <= 10_000_000.0 && live.max_open_orders <= 3 && live.daily_buy_cap <= 50_000_000.0);
         let c = Control::default();
         assert!(c.dry_run);
         assert_eq!(c.mode, RunMode::Stopped);

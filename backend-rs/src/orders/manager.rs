@@ -136,6 +136,34 @@ impl Manager {
         self.flips.get(id).or_else(|| self.closed.iter().find(|f| f.id == id))
     }
 
+    /// Every order still waiting for an answer that will never come (the executor's command was dropped): the
+    /// order ids, with whether it was being placed (unconfirmed) and whether an instant sell was waiting.
+    pub fn pending_orders(&self) -> Vec<(String, String, bool)> {
+        let mut out = Vec::new();
+        for f in self.open_flips() {
+            for o in std::iter::once(&f.buy).chain(f.sells.iter()) {
+                if o.pending {
+                    out.push((f.id.clone(), o.id.clone(), o.state == OrderState::Placing));
+                }
+            }
+            if f.insta_pending {
+                out.push((f.id.clone(), String::new(), false));
+            }
+        }
+        out
+    }
+
+    /// Clears the wait on an order that is on the book (the next sync reads its real state).
+    pub fn release(&mut self, flip_id: &str, order_id: &str) {
+        if let Some(f) = self.flips.get_mut(flip_id) {
+            if order_id.is_empty() {
+                f.insta_pending = false;
+            } else if let Some(o) = f.order_mut(order_id) {
+                o.pending = false;
+            }
+        }
+    }
+
     pub fn open_flips(&self) -> impl Iterator<Item = &Flip> {
         self.flips.values()
     }
@@ -505,6 +533,19 @@ fn finish(f: &mut Flip, reason: &str, now: i64) {
     f.close_reason = Some(reason.into());
 }
 
+/// Best price on one side of the book, leaving out our own order. Live orders are in the book the API shows (paper
+/// ones are not): without this, SkyBz would outbid or undercut itself. `ours` is our order's price and the items it
+/// still has on the book; a level at that price is skipped when it is only us.
+pub fn competing_best(levels: &[crate::market::model::Level], ours: Option<(f64, i64)>) -> Option<f64> {
+    levels
+        .iter()
+        .find(|l| match ours {
+            Some((p, left)) => !((l.price - p).abs() < TICK / 2.0 && (l.orders <= 1 || l.amount <= left)),
+            None => true,
+        })
+        .map(|l| l.price)
+}
+
 /// One flip's next step. Returns true when it changed (an action was asked or its state moved).
 pub fn manage(
     f: &mut Flip,
@@ -535,7 +576,15 @@ pub fn manage(
                 return true;
             }
             if let Some(o) = opp {
-                let target = to_tick(o.buy_at);
+                let target = if f.paper {
+                    to_tick(o.buy_at)
+                } else {
+                    // Live: one tick over the best buy order that isn't ours; none at all means we are alone on top.
+                    match p.and_then(|p| competing_best(&p.bids, Some((b.price, b.remaining())))) {
+                        Some(c) => to_tick(c + TICK),
+                        None => b.price,
+                    }
+                };
                 let outbid = target > b.price + TICK / 2.0;
                 let margin_ok = tax.net_per_item(target, o.sell_at) >= r.min_margin * target;
                 if outbid && margin_ok && target <= r.per_item_cap && now - b.priced_at >= interval && b.reprices < r.max_reprices {
@@ -571,11 +620,17 @@ pub fn manage(
     let cost = f.avg_cost();
     let floor_even = break_even(cost, tax);
     let floor_stop = stop_price(cost, r.stop_loss_pct, tax);
-    let market = opp.map(|o| o.sell_at).or_else(|| p.and_then(|p| p.best_ask()).map(|a| a - TICK)).map(to_tick);
+    let live = f.sells.iter().position(|s| s.state == OrderState::Open);
+    let market = if f.paper {
+        opp.map(|o| o.sell_at).or_else(|| p.and_then(|p| p.best_ask()).map(|a| a - TICK)).map(to_tick)
+    } else {
+        // Live: one tick under the best sell offer that isn't ours.
+        let ours = live.map(|i| (f.sells[i].price, f.sells[i].remaining()));
+        p.and_then(|p| competing_best(&p.asks, ours)).map(|a| to_tick(a - TICK))
+    };
     if market.is_some_and(|m| m < floor_stop) {
         f.stop_loss = true;
     }
-    let live = f.sells.iter().position(|s| s.state == OrderState::Open);
     if f.stop_loss {
         if let Some(i) = live {
             let s = &mut f.sells[i];
@@ -624,36 +679,16 @@ pub fn manage(
     false
 }
 
+/// Test helpers shared with the live exchange's tests.
 #[cfg(test)]
-mod tests {
+pub mod tests_support {
     use super::*;
-    use crate::market::model::Level;
-    use std::sync::Arc;
 
-    const ID: &str = "ENCHANTED_DIAMOND";
-
-    fn product(bid: f64, ask: f64) -> Product {
-        Product {
-            id: ID.into(),
-            bids: vec![Level { amount: 5000, price: bid, orders: 3 }],
-            asks: vec![Level { amount: 5000, price: ask, orders: 3 }],
-            insta_sells_week: 168_000,
-            insta_buys_week: 168_000,
-            ..Default::default()
-        }
-    }
-
-    fn snap(bid: f64, ask: f64) -> Snapshot {
-        let mut products = HashMap::new();
-        products.insert(ID.to_string(), Arc::new(product(bid, ask)));
-        Snapshot { last_updated: 1, fetched_at: 1, products }
-    }
-
-    fn opp(buy_at: f64, sell_at: f64) -> Opportunity {
+    pub fn opp(id: &str, buy_at: f64, sell_at: f64) -> Opportunity {
         let tax = BazaarFlipper::None;
         let net = tax.net_per_item(buy_at, sell_at);
         Opportunity {
-            product_id: ID.into(),
+            product_id: id.into(),
             best_bid: buy_at - TICK,
             best_ask: sell_at + TICK,
             buy_at,
@@ -685,6 +720,36 @@ mod tests {
             rejected: vec![],
             flags: vec![],
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::market::model::Level;
+    use std::sync::Arc;
+
+    const ID: &str = "ENCHANTED_DIAMOND";
+
+    fn product(bid: f64, ask: f64) -> Product {
+        Product {
+            id: ID.into(),
+            bids: vec![Level { amount: 5000, price: bid, orders: 3 }],
+            asks: vec![Level { amount: 5000, price: ask, orders: 3 }],
+            insta_sells_week: 168_000,
+            insta_buys_week: 168_000,
+            ..Default::default()
+        }
+    }
+
+    fn snap(bid: f64, ask: f64) -> Snapshot {
+        let mut products = HashMap::new();
+        products.insert(ID.to_string(), Arc::new(product(bid, ask)));
+        Snapshot { last_updated: 1, fetched_at: 1, products }
+    }
+
+    fn opp(buy_at: f64, sell_at: f64) -> Opportunity {
+        tests_support::opp(ID, buy_at, sell_at)
     }
 
     fn running() -> Manager {
@@ -900,5 +965,61 @@ mod tests {
         assert_eq!(break_even(100.0, BazaarFlipper::None), 101.3);
         assert_eq!(stop_price(100.0, 0.1, BazaarFlipper::None), 91.2);
         assert_eq!(ceil_tick(101.0), 101.0);
+    }
+
+    fn book(bids: Vec<Level>, asks: Vec<Level>) -> Snapshot {
+        let mut products = HashMap::new();
+        products.insert(
+            ID.to_string(),
+            Arc::new(Product { id: ID.into(), bids, asks, insta_sells_week: 168_000, insta_buys_week: 168_000, ..Default::default() }),
+        );
+        Snapshot { last_updated: 1, fetched_at: 1, products }
+    }
+
+    fn lvl(price: f64, amount: i64, orders: i32) -> Level {
+        Level { amount, price, orders }
+    }
+
+    #[test]
+    fn live_orders_never_outbid_or_undercut_themselves() {
+        let mut m = Manager::new(
+            Control { dry_run: false, ..Control::default() },
+            RiskConfig { min_order_coins: 0.0, ..RiskConfig::default() },
+            BazaarFlipper::None,
+        );
+        m.set_mode(RunMode::Running).unwrap();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        assert!(!only_flip(&m).paper);
+        // The API now shows our 1000 at 100.1 on top: the scorer would say "buy at 100.2", but that is us.
+        let ours = book(vec![lvl(100.1, 1000, 1), lvl(100.0, 5000, 3)], vec![lvl(120.0, 5000, 3)]);
+        let a = m.tick(60_000, &ours, &[opp(100.2, 119.9)], 1e9);
+        assert!(a.is_empty(), "repriced against itself: {:?}", a);
+        // Someone else goes to 100.4: one tick over them.
+        let beaten = book(vec![lvl(100.4, 50, 1), lvl(100.1, 1000, 1)], vec![lvl(120.0, 5000, 3)]);
+        let a = m.tick(120_000, &beaten, &[opp(100.5, 119.9)], 1e9);
+        let Action::Reprice { price, .. } = &a[0] else { panic!("{:?}", a) };
+        assert!((price - 100.5).abs() < 1e-9);
+
+        // Selling: our offer alone at the bottom is not "undercut".
+        let mut m = Manager::new(
+            Control { dry_run: false, ..Control::default() },
+            RiskConfig { min_order_coins: 0.0, ..RiskConfig::default() },
+            BazaarFlipper::None,
+        );
+        m.set_mode(RunMode::Running).unwrap();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 1000 }, 1);
+        for t in [2, 3] {
+            let a = m.tick(t, &snap(100.0, 120.0), &[], 1e9);
+            ack(&mut m, &a, t);
+        }
+        let f = only_flip(&m);
+        let s = f.sells.last().unwrap().clone();
+        let ours = book(vec![lvl(100.0, 5000, 3)], vec![lvl(s.price, s.amount, 1), lvl(121.0, 500, 2)]);
+        let a = m.tick(120_000, &ours, &[], 1e9);
+        assert!(a.is_empty(), "undercut itself: {:?}", a);
     }
 }
