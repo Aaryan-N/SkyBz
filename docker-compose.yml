@@ -1,0 +1,32 @@
+# Local stack: PostgreSQL + the SkyBz backend (+ the Discord bot when DISCORD_TOKEN is set).
+# Usage:  cp .env.example .env && docker compose up -d
+# During development you can run only the database:  docker compose up -d postgres  (then cargo run in backend-rs)
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    logging: *logging
+    shm_size: 256mb
+    environment:
+      POSTGRES_DB: skybz
+      POSTGRES_USER: ${DATABASE_USER:-skybz}
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env}
+    # Loopback only: the database is never exposed to the network.
+    ports:
+      - "127.0.0.1:${SKYBZ_DB_PORT:-5433}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DATABASE_USER:-skybz} -d skybz"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+volumes:
+  pgdata:
