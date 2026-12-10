@@ -66,7 +66,7 @@ public final class BazaarExecutor {
      */
     public final ConcurrentLinkedQueue<Exec.Observation> observations = new ConcurrentLinkedQueue<>();
     private final String session = Long.toHexString(System.nanoTime() ^ Double.doubleToLongBits(Math.random()));
-    private long observed;
+    private volatile long observed;
     /** Until when a message still belongs to the command that just ended (Hypixel can be a moment late). */
     private long jobEchoUntil;
     static final long JOB_ECHO_MS = 3_000;
@@ -105,6 +105,11 @@ public final class BazaarExecutor {
     public void setMode(Mode m) {
         mode = m;
         journal.write("mode", m.name(), null);
+    }
+
+    /** Tells the backend (and so the Discord feed) about a staff check ("staff") or a rest break ("rest"). */
+    public void report(String kind, String text) {
+        observations.add(new Exec.Observation(session, ++observed, kind, null, text, null, null, null));
     }
 
     /** Working in the Bazaar menus, or just finished (Hypixel's last screen can come a moment late). */

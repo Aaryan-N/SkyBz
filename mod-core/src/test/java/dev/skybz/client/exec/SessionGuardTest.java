@@ -95,6 +95,10 @@ class SessionGuardTest {
         assertNull(guard.session());
         assertEquals(1, game.alarms);
         assertTrue(said.get(said.size() - 1).contains("camera rotated"), said.toString());
+        Exec.Observation ob = executor.observations.poll();
+        assertNotNull(ob, "the backend (and Discord) hears about it");
+        assertEquals("staff", ob.kind());
+        assertTrue(ob.name().contains("camera rotated"));
     }
 
     @Test
@@ -146,6 +150,7 @@ class SessionGuardTest {
         now += 11 * 60_000;
         ticks(2);
         assertEquals(1, game.disconnects);
+        assertTrue(executor.observations.stream().anyMatch(o -> "rest".equals(o.kind())), "the break is reported");
         assertEquals(BazaarExecutor.Mode.OFF, executor.mode());
         assertEquals(BazaarExecutor.Mode.AUTO, guard.session(), "a break keeps the session");
         now += 7 * 60_000;

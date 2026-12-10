@@ -114,6 +114,8 @@ public final class SessionGuard {
         rest.cancel("STAFF CHECK");
         lastStaffCheck = kind.label + " (" + java.time.LocalTime.now().withNano(0) + ")";
         executor.journal().write("staff", kind.name() + " " + staff.detail(), null);
+        executor.report("staff", "Possible staff check: " + kind.label + ". The executor is OFF until you switch it back on."
+                + (staff.detail().isEmpty() ? "" : " (" + staff.detail() + ")"));
         say.accept("§c§lPossible staff check (" + kind.label + "): executor OFF. §r§cAnswer it yourself; switch the executor back on when it is over.");
         game.alarm();
     }
@@ -130,6 +132,7 @@ public final class SessionGuard {
             say.accept("Rest cycle: break time. Logging out once the current command is done.");
         }
         if (before == RestCycle.Phase.JOINING && rest.phase() == RestCycle.Phase.FLIPPING) {
+            executor.report("rest", "Back from the break and switched on. Next break in " + duration(rest.deadline() - now) + ".");
             say.accept("Rest cycle: back and switched on. Next break in " + duration(rest.deadline() - now) + ".");
         }
         switch (action) {
@@ -151,7 +154,10 @@ public final class SessionGuard {
                     lastMode = session;
                 }
             }
-            case GIVE_UP -> say.accept("Rest cycle stopped: " + rest.reason().toLowerCase(java.util.Locale.ROOT) + ".");
+            case GIVE_UP -> {
+                executor.report("rest", "Rest cycle gave up: " + rest.reason().toLowerCase(java.util.Locale.ROOT) + ".");
+                say.accept("Rest cycle stopped: " + rest.reason().toLowerCase(java.util.Locale.ROOT) + ".");
+            }
         }
     }
 
@@ -161,6 +167,7 @@ public final class SessionGuard {
         staff.reset();
         islandTries = 0;
         say.accept(what + " for " + duration(rest.deadline() - now) + ".");
+        executor.report("rest", what + " for " + duration(rest.deadline() - now) + ".");
         game.disconnect("Taking a break");
     }
 
