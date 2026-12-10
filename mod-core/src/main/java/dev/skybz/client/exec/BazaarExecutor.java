@@ -75,7 +75,11 @@ public final class BazaarExecutor {
     private final Deque<Long> started = new ArrayDeque<>();
     private Job job;
     /** The last answers, so a command sent again (its answer was lost) is answered again, not done twice. */
-    private final Deque<Exec.Result> answered = new ArrayDeque<>();
+    private final List<Exec.Result> answered = new ArrayList<>();
+    /** The command each of {@link #answered} answered. */
+    private final List<Exec.Command> answeredFor = new ArrayList<>();
+    /** The command being answered by {@link #finish}. */
+    private Exec.Command answering;
 
     // What the heartbeat reports, refreshed every tick.
     public volatile Double purse;
@@ -181,19 +185,23 @@ public final class BazaarExecutor {
             }
             return;
         }
-        if (now < nextCommandAt || mode == Mode.OFF) {
+        // Never start while you have a menu open: the command waits until you close it (not a failure).
+        if (now < nextCommandAt || mode == Mode.OFF || m != null) {
             return;
         }
         Exec.Command c = offered.getAndSet(null);
         if (c == null) {
             return;
         }
-        for (Exec.Result r : answered) {
-            if (r.seq() == c.seq()) {
-                results.add(r);
+        // A command sent again because its answer was lost gets the same answer, not done twice. Only the very same
+        // command: after a backend restart its numbers start again, and an old answer must never stand for a new one.
+        for (int i = 0; i < answered.size(); i++) {
+            if (answered.get(i).seq() == c.seq() && answeredFor.get(i).equals(c)) {
+                results.add(answered.get(i));
                 return;
             }
         }
+        answering = c;
         String refused = refuse(c, now);
         if (refused != null) {
             finish(new Exec.Result(c.seq(), "rejected", refused, null, null, null, null, null, null));
@@ -268,9 +276,13 @@ public final class BazaarExecutor {
             }
         }
         results.add(r);
-        answered.addLast(r);
-        while (answered.size() > 20) {
-            answered.removeFirst();
+        if (answering != null && answering.seq() == r.seq()) {
+            answered.add(r);
+            answeredFor.add(answering);
+            while (answered.size() > 20) {
+                answered.remove(0);
+                answeredFor.remove(0);
+            }
         }
         journal.write("result", r.outcome() + (r.reason() == null ? "" : ": " + r.reason()), r);
     }
@@ -398,7 +410,15 @@ public final class BazaarExecutor {
         private void command(String cmd) {
             steps.add((j, m, now) -> {
                 if (m != null) {
-                    throw new Fail("a menu is open", false);
+                    // Our own menu from an earlier step (a re-bid cancels in Manage Orders, then opens the product):
+                    // close it and send the command once it is gone. Yours: wait for you to close it.
+                    if (j.at > 0) {
+                        j.waiting = "its menu to close";
+                        port.closeMenu();
+                    } else {
+                        j.waiting = "you to close your menu";
+                    }
+                    return false;
                 }
                 port.sendCommand(cmd);
                 j.acted(m, now);
@@ -460,7 +480,7 @@ public final class BazaarExecutor {
                 if (m == null || !m.ready() || m.sign()) {
                     return false;
                 }
-                if (m.button(BazaarText.CREATE_BUY_ORDER) != null && (m.titleHas(name) || named(m, name) != null)) {
+                if (m.button(BazaarText.CREATE_BUY_ORDER) != null && (m.titleHas(name) || BazaarText.hasWords(m.title(), name) || named(m, name) != null)) {
                     return true;
                 }
                 Slot s = named(m, name);
@@ -472,6 +492,12 @@ public final class BazaarExecutor {
         }
 
         private Slot named(Menu m, String n) {
+            // The item's own id first (search results carry it; shards do not), then the name.
+            for (Slot s : m.slots()) {
+                if (!s.inventory() && s.itemId() != null && s.itemId().equalsIgnoreCase(c.productId())) {
+                    return s;
+                }
+            }
             for (Slot s : m.slots()) {
                 if (!s.inventory() && BazaarText.sameName(s.name(), n)) {
                     return s;
@@ -543,7 +569,7 @@ public final class BazaarExecutor {
                     throw new Fail("would go below your purse reserve", false);
                 }
             }
-            boolean named = m.titleHas(name) || BazaarText.sameName(s.name(), name);
+            boolean named = m.titleHas(name) || BazaarText.hasWords(m.title(), name) || BazaarText.sameName(s.name(), name);
             for (String l : s.lore()) {
                 named |= l.toLowerCase(Locale.ROOT).contains(name.toLowerCase(Locale.ROOT));
             }

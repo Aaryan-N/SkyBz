@@ -583,4 +583,64 @@ class BazaarExecutorTest {
         }
         assertTrue(now - finished >= 4_000, "started " + (now - finished) + " ms after the last command");
     }
+
+    // --- from the game (menus.log) ---------------------------------------------------------------------------------
+
+    @Test
+    void reads_a_big_order_whose_filled_total_is_shortened() {
+        List<String> lore = List.of("Worth 4M coins", "Order amount: 1,557x", "Filled: 545/1.6k (35%)", "Price per unit: 2,568.4 coins", "Vendors:",
+                "- 261x [MVP+] Armedfool 3m ago", "- 1x [VIP] Apodosis 4m ago", "You have 545 items to claim!");
+        assertEquals(1_557L, BazaarText.amount(lore));
+        assertEquals(545L, BazaarText.filled(lore)[0]);
+        assertEquals(1_600L, BazaarText.filled(lore)[1]);
+        assertEquals(2_568.4, BazaarText.pricePerUnit(lore));
+    }
+
+    @Test
+    void finds_shards_and_essences_whatever_the_word_order() {
+        assertTrue(BazaarText.sameName("Bonzo Shard", "Shard Bonzo"));
+        assertTrue(BazaarText.sameName("Forest Essence", "Essence Forest"));
+        assertFalse(BazaarText.sameName("Bonzo Fragment", "Bonzo Shard"));
+        assertTrue(BazaarText.hasWords("Bazaar ➜ Bonzo Shard", "Shard Bonzo"));
+    }
+
+    @Test
+    void an_old_answer_never_stands_for_a_new_command_with_the_same_number() {
+        x.setMode(Mode.AUTO);
+        Exec.Result first = run(cmd(1, "place", "buy", 100.1, 10_000));
+        assertEquals("done", first.outcome());
+        // The backend restarted and numbers from 1 again: a different command 1 is carried out, not answered from memory.
+        Exec.Command other = new Exec.Command(1, "place", "F9", "F9-b", "ENCHANTED_DIAMOND", NAME, "buy", 99.5, null, 64L, 0L, 99.5 * 64, 5);
+        Exec.Result second = run(other);
+        assertEquals("done", second.outcome(), second.reason());
+        assertEquals(64L, second.placed());
+        assertEquals(2, game.orders.size());
+        // The same command sent again (its answer was lost) is answered from memory, not placed twice.
+        Exec.Result again = run(other);
+        assertEquals(second, again);
+        assertEquals(2, game.orders.size());
+    }
+
+    @Test
+    void waits_while_the_player_has_a_menu_open_instead_of_failing() {
+        x.setMode(Mode.AUTO);
+        x.tick(now);
+        game.menu = new Menu("Bazaar ➜ \"Forest\"", 50, 1, List.of(), false);
+        x.offer(cmd(1, "place", "buy", 100.1, 10_000));
+        for (int i = 0; i < 400; i++) {
+            now += 50;
+            x.tick(now);
+        }
+        assertNull(x.results.poll(), "nothing refused while the player browses");
+        assertEquals(Mode.AUTO, x.mode());
+        game.menu = null;
+        Exec.Result r = null;
+        for (int i = 0; i < 2_400 && r == null; i++) {
+            now += 50;
+            x.tick(now);
+            r = x.results.poll();
+        }
+        assertNotNull(r);
+        assertEquals("done", r.outcome(), r.reason());
+    }
 }

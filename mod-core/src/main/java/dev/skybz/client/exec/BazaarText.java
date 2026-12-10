@@ -36,7 +36,8 @@ public final class BazaarText {
     private static final String NUM = "([0-9][0-9,]*(?:\\.[0-9]+)?)";
     private static final Pattern PRICE_PER_UNIT = Pattern.compile("(?i)price per unit:\\s*" + NUM + "\\s*coins?");
     private static final Pattern AMOUNT = Pattern.compile("(?i)^(?:order|offer|amount|selling|buying)[^:]*:\\s*" + NUM + "x");
-    private static final Pattern FILLED = Pattern.compile("(?i)filled:\\s*" + NUM + "\\s*/\\s*" + NUM);
+    /** "Filled: 545/1.6k (35%)": Hypixel shortens big totals, so the total is only a fallback for the amount. */
+    private static final Pattern FILLED = Pattern.compile("(?i)filled:\\s*([0-9][0-9,.]*[kmb]?)\\s*/\\s*([0-9][0-9,.]*[kmb]?)");
     private static final Pattern TOTAL = Pattern.compile("(?i)^total[^:]*:\\s*" + NUM + "\\s*coins?");
     private static final Pattern ORDER_NAME = Pattern.compile("^(BUY|SELL)\\s+(.+)$");
 
@@ -137,19 +138,16 @@ public final class BazaarText {
         return null;
     }
 
-    /** The order's size: from "Filled: x/y" when present, else an "Order amount: 64x" style line. */
+    /** The order's amount: "Order amount: 1,557x" (exact), else the total of "Filled: x/y". */
     public static Long amount(List<String> lore) {
-        long[] f = filled(lore);
-        if (f != null) {
-            return f[1];
-        }
         for (String l : lore) {
             Matcher m = AMOUNT.matcher(l.trim());
             if (m.find()) {
                 return (long) number(m.group(1));
             }
         }
-        return null;
+        long[] f = filled(lore);
+        return f == null ? null : f[1];
     }
 
     /** {filled, amount} from "Filled: 32/64", or null. */
@@ -157,7 +155,7 @@ public final class BazaarText {
         for (String l : lore) {
             Matcher m = FILLED.matcher(l);
             if (m.find()) {
-                return new long[] {(long) number(m.group(1)), (long) number(m.group(2))};
+                return new long[] {Math.round(shortNumber(m.group(1))), Math.round(shortNumber(m.group(2)))};
             }
         }
         return null;
@@ -227,9 +225,30 @@ public final class BazaarText {
         return false;
     }
 
-    /** Names compared ignoring case and anything that is not a letter or digit. */
+    /**
+     * Names compared ignoring case, anything that is not a letter or digit, and word order: the backend's fallback
+     * "Shard Bonzo" is the game's "Bonzo Shard", "Essence Forest" its "Forest Essence".
+     */
     public static boolean sameName(String a, String b) {
-        return norm(a).equals(norm(b));
+        return norm(a).equals(norm(b)) || words(a).equals(words(b));
+    }
+
+    /** Every word of {@code name} appears in {@code text} (a menu title such as "Bazaar ➜ Bonzo Shard"). */
+    public static boolean hasWords(String text, String name) {
+        List<String> have = words(text);
+        List<String> want = words(name);
+        return !want.isEmpty() && have.containsAll(want);
+    }
+
+    private static List<String> words(String s) {
+        List<String> out = new java.util.ArrayList<>();
+        for (String w : clean(s).toLowerCase(Locale.ROOT).split("[^a-z0-9]+")) {
+            if (!w.isEmpty()) {
+                out.add(w);
+            }
+        }
+        out.sort(null);
+        return out;
     }
 
     private static String norm(String s) {
