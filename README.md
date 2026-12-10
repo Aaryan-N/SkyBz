@@ -59,8 +59,9 @@ kept in `config/skybz/credentials.json`, apart from the other settings in `confi
 
 - **Right Control** (rebindable under Controls → SkyBz) opens the window: **Overview** (Start / Pause / Stop /
   Kill switch with a confirmation, equity, purse, committed coins, today's profit, open flips), **Orders** (buy and
-  sell progress, Stop buying), **Flips** (the backend's top 100, the ones being traded marked `*`), **Activity** and
-  **Settings** (address, token, audit name, overlay corner and rows, toasts, theme).
+  sell progress, Stop buying), **Flips** (the backend's top 100, the ones being traded marked `*`), **Activity**,
+  **Executor** (live trading, below) and **Settings** (address, token, audit name, overlay corner and rows, toasts,
+  theme).
 - **Overlay** in a corner of the screen: mode and PAPER/LIVE, equity and its change, today's profit, slots and the first
   open flips with buy (teal) and sell (green) progress. Toasts for sales, stop-losses, errors and kill switch changes.
 
@@ -73,9 +74,57 @@ kept in `config/skybz/credentials.json`, apart from the other settings in `confi
 | `/skybz resetkill` | Lifts the kill switch; stays stopped |
 | `/skybz token <token>` / `url <url>` | Connection settings |
 | `/skybz hud on` / `off` | The overlay |
+| `/skybz exec` | The executor's state, your limits and the backend's |
+| `/skybz exec off` / `assist` / `auto confirm` | Switches the executor (plain `auto` only explains) |
+| `/skybz exec record on` / `off` | Logs every menu and chat line to `config/skybz/menus.log` |
+| `/skybz exec maxorder <coins>` / `reserve <coins>` | Your own limits, like `5m` |
 
 Commands from the game are written to the audit log as your player name (or the Settings audit name), from
-`minecraft`. This version only talks to the backend: it sends nothing to Hypixel and never clicks in menus.
+`minecraft`. With the executor off (the default at every start) the mod sends nothing to Hypixel and never clicks.
+
+## Live trading (the executor)
+
+Paper trading is the default and needs nothing in game. Live trading means the backend's orders are carried out in
+your Hypixel client by the mod's **executor**, which opens the Bazaar menus and clicks through them like a player
+would. **Hypixel counts this as macroing: it can get the account banned or the profile wiped.** Use it at your own
+risk, and stay at the keyboard.
+
+How it works: the backend queues one command at a time (place, reprice, cancel, claim, sell instantly, or read
+Manage Orders); the mod polls for it, does it in game, and reports what Hypixel showed and said. Fills are found by
+reading Manage Orders every minute and whenever Hypixel says an order was filled.
+
+Safety, in layers:
+
+- **The mod checks before every click**, with limits the backend cannot change: most coins per buy order (default
+  5M), a purse reserve it never goes below (default 1M), and commands per hour (400). On the confirm screen it checks
+  the price, amount, total and product against the command, and closes the menu if anything differs. A sell offer
+  needs exactly the order's amount of the item in your inventory (Hypixel lists all of it).
+- **It fails closed.** Every step has a deadline. An unexpected menu, a closed menu or a Hypixel refusal ends the
+  command. When it cannot tell whether something happened (no "Setup!" message after the click, say), it answers
+  *unknown* and the backend **stops sending anything** until you check Manage Orders in game and press **Resume**
+  (window, dashboard or `/resume`). The same happens when a command goes unanswered for 2 minutes, or when one of
+  SkyBz's orders goes missing from Manage Orders twice (cancelled by hand?).
+- **Live has its own, smaller risk limits**, used instead of the paper ones while live: 10M budget, 2.5M per product,
+  3 orders, one new flip per market update, 4% minimum margin, risk at most 20%, 6% stop-loss, at least 60 items an
+  hour, 250k smallest order, 50M bought per day, at most 10 reprices a minute apart. Change them on the dashboard's
+  Config page while live; the paper limits are kept apart.
+- **Switching needs a clean slate:** SkyBz stopped, no flips open, the database on, and the executor connected in
+  SkyBlock in Assist or Auto. Live never starts by itself, also not after a restart.
+- **F10** (rebindable, works inside menus) switches the executor off at once. Its journal is in
+  `config/skybz/executor-journal.jsonl`.
+
+Executor modes: **Off** (default at every game start); **Assist**: it opens the menus and types the amount and price,
+and *you* click the final confirm of every new order and instant sell (claims, cancels and reading orders are
+automatic); **Auto**: it clicks those too.
+
+**Before trusting it.** The menu titles, button names and chat messages it looks for are written from memory of
+Hypixel's Bazaar and have not been checked in game yet. First turn on `/skybz exec record on`, open the Bazaar by hand
+(a product, Create Buy Order through to the confirm screen and back out, Manage Orders), then compare
+`config/skybz/menus.log` with `mod-core/src/main/java/dev/skybz/client/exec/BazaarText.java`, where all of those words
+live. Then run in **Assist** with the conservative limits for a while before **Auto**.
+
+Steps: start the backend; in game `/skybz exec assist`; on the dashboard (or the window's Executor page, or `/dryrun
+live`) **Go live**; then **Start**.
 
 ## Discord bot
 
@@ -108,7 +157,8 @@ Without a token or owner id the bot prints why and exits.
 | `/start` · `/pause` · `/stop` | Trade; open nothing new but keep selling; touch nothing |
 | `/kill [reason]` | **Kill switch** (asks to confirm): cancel every order and block trading until reset |
 | `/resetkill` | Turn the kill switch off (asks to confirm); stays stopped until `/start` |
-| `/dryrun paper\|live` | Paper trading, or live (asks to confirm; refused until the in-game executor exists) |
+| `/dryrun paper\|live` | Paper trading, or live through the in-game executor (asks to confirm; needs it connected, SkyBz stopped and no open flips) |
+| `/resume` | Clear an executor fault after checking Manage Orders in game (asks to confirm) |
 | `/flips [count]` | Best flips right now: prices, margin, profit/hour, cycle, risk flags |
 | `/product <id>` | Order book, history, the flip's full breakdown and warnings (autocompletes) |
 | `/orders` | Open flips and their orders |
@@ -129,7 +179,8 @@ Without a token or owner id the bot prints why and exits.
 
 Hypixel does not allow macros or automated actions. Automatic order placement is that kind of automation and can get
 an account banned or a profile wiped. SkyBz starts in **dry run** (paper trading, no game interaction), and live
-trading only happens if you turn it on yourself.
+trading only happens if you switch the executor on in game *and* switch the backend to live yourself. See
+[Live trading](#live-trading-the-executor).
 
 ## License
 

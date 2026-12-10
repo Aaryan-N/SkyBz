@@ -72,6 +72,9 @@ h1 { font-size: 20px; margin: 0 0 6px; display: flex; gap: 8px; align-items: cen
 .dot.running { background: var(--good); }
 .dot.paused { background: var(--warn); }
 .dot.killed { background: var(--bad); }
+.exec-line { flex-basis: 100%; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line, #2a3038); padding-top: 10px; font-size: 13px; }
+.exec-line.fault { color: var(--bad); }
+.exec-line .spacer { flex: 1; }
 .killbox { border-color: var(--bad); background: #2a1416; }
 
 button { font: inherit; border-radius: 6px; border: 1px solid var(--line); background: var(--panel-2); color: var(--text); padding: 6px 12px; cursor: pointer; }

@@ -7,7 +7,7 @@ import unittest
 from skybz_bot.config import load
 
 EXPECTED = {
-    "status", "start", "pause", "stop", "kill", "resetkill", "dryrun", "flips", "product", "orders", "cancel",
+    "status", "start", "pause", "stop", "kill", "resetkill", "dryrun", "resume", "flips", "product", "orders", "cancel",
     "history", "profit", "config", "blacklist", "whitelist", "feed", "audit", "diagnostic",
 }
 

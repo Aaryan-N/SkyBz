@@ -50,6 +50,15 @@ class EmbedTest(unittest.TestCase):
         self.assertIn("KILLED", d["title"])
         self.assertIn("smoke test", d["description"])
 
+    def test_live_status_shows_the_executor(self):
+        orders = load("orders.json")
+        orders["manager"]["control"]["dryRun"] = False
+        d = self.check(embeds.status(orders, load("health.json")))
+        self.assertTrue(any(f["name"] == "Executor" and "not connected" in f["value"] for f in d["fields"]))
+        orders["executor"] = {"connected": True, "fault": "no answer from the executor for command 7 (place) in 120 s"}
+        d = self.check(embeds.status(orders, load("health.json")))
+        self.assertTrue(any("FAULT" in f["value"] and "/resume" in f["value"] for f in d["fields"]))
+
     def test_empty_states(self):
         self.check(embeds.flips({"flips": [], "lastUpdated": 0}))
         self.check(embeds.history({"flips": []}))

@@ -175,9 +175,24 @@ def register_commands(bot: SkyBzBot):
 
         await ask_confirm(
             interaction,
-            "💰 **Live trading** places real orders with real coins. Automating the game breaks Hypixel's rules and can get the account banned. Turn dry run off?",
+            "💰 **Live trading** places real orders with real coins through the in-game executor, starting with the conservative "
+            "live limits (10M budget, 3 orders). Automating the game breaks Hypixel's rules and can get the account banned. Turn dry run off?",
             go,
             "Go live",
+        )
+
+    @tree.command(name="resume", description="Clear an executor fault (check Manage Orders in game first)")
+    async def resume(interaction: discord.Interaction):
+        async def go(i):
+            await run_control(bot, i, "resumeExecutor")
+
+        await ask_confirm(
+            interaction,
+            "The executor stopped because it could not tell what happened to an order. **Check Manage Orders in game first.** "
+            "An order it was placing counts as not placed. Resume?",
+            go,
+            "Resume",
+            danger=False,
         )
 
     # --- market ---------------------------------------------------------------------------------------------------

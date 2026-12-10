@@ -70,6 +70,13 @@ def status(orders, health, profit=None, footer=None):
     if c.get("killed"):
         e.description = f"Kill switch: **{c.get('killReason') or 'no reason given'}** ({ts(c.get('killedAt'))}). Reset it with `/resetkill`."
     e.add_field(name="Mode", value=("📝 Paper trading" if c.get("dryRun") else "💰 LIVE"))
+    x = orders.get("executor") or {}
+    if x.get("fault"):
+        e.add_field(name="Executor", value=f"⚠️ FAULT: {x['fault']} (`/resume` after checking the game)", inline=False)
+    elif x.get("connected"):
+        e.add_field(name="Executor", value=f"🎮 {x.get('player') or '?'} · {str(x.get('mode')).upper()}")
+    elif not c.get("dryRun"):
+        e.add_field(name="Executor", value="❌ not connected: live trading is waiting")
     e.add_field(name="Order slots", value=f"{m['slotsUsed']} / {m['slots']}")
     e.add_field(name="Open flips", value=str(len(m["open"])))
     e.add_field(name="Equity", value=f"{coins(p['equity'])}  ({coins(p['equity'] - p['startedWith'], sign=True)})")

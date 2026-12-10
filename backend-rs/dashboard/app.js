@@ -291,7 +291,7 @@ async function control(action, extra = {}) {
   try {
     const r = await api("/api/v1/control", { method: "POST", body: { action, ...extra } });
     S.orders.manager.control = r.control;
-    toast(`Done: ${r.control.killed ? "KILLED" : r.control.mode}`);
+    toast(action === "dryRun" ? (r.control.dryRun ? "Back to paper trading" : "LIVE trading on: press Start when ready") : `Done: ${r.control.killed ? "KILLED" : r.control.mode}`);
   } catch (e) {
     toast(e.message, "bad");
   }
@@ -315,6 +315,19 @@ const ACTIONS = {
   async resetKill() {
     const r = await confirmBox({ title: "Reset the kill switch", body: "SkyBz stays stopped until you start it.", ok: "Reset", danger: false });
     if (r) control("resetKill");
+  },
+  async goLive() {
+    const r = await confirmBox({
+      title: "Go live",
+      body: "SkyBz will place real Bazaar orders with your real coins through the in-game executor, starting with the conservative live limits (10M budget, 3 orders, 1 new flip at a time). Automating the game breaks Hypixel's rules and can get the account banned or wiped. Press Start afterwards to begin.",
+      ok: "Switch to live",
+    });
+    if (r) control("dryRun", { value: false, reason: `live trading switched on from the dashboard by ${S.operator}` });
+  },
+  goPaper: () => control("dryRun", { value: true }),
+  resumeExecutor: async () => {
+    const r = await confirmBox({ title: "Resume the executor", body: "Check Manage Orders in game first: the fault means SkyBz could not tell what happened to an order. An order it was placing is treated as not placed.", ok: "Resume", danger: false });
+    if (r) control("resumeExecutor");
   },
   async cancelFlip(el) {
     const id = el.dataset.id;
@@ -347,6 +360,29 @@ document.addEventListener("keydown", (ev) => { if (ev.key === "Escape") closeDra
 
 // --- overview ------------------------------------------------------------------------------------------------------
 
+function executorLine(c) {
+  const x = S.orders.executor;
+  if (!x) return "";
+  const parts = [];
+  if (x.connected) parts.push(`in game as ${x.player || "?"} · ${String(x.mode).toUpperCase()}`);
+  else parts.push(x.lastSeen ? `not connected (last seen ${ago(x.lastSeen)})` : "not connected: start Minecraft with the SkyBz mod and set the executor to Assist or Auto");
+  if (x.connected && x.purse != null) parts.push(`purse ${coins(x.purse)}`);
+  if (x.connected && x.cookie === false) parts.push("NO COOKIE BUFF");
+  if (x.queued) parts.push(`${x.queued} queued`);
+  if (x.message && x.connected) parts.push(x.message);
+  return html`
+    <div class="exec-line ${x.fault ? "fault" : ""}">
+      <span class="label">Executor</span>
+      <span class="muted">${parts.join(" · ")}</span>
+      ${x.fault ? html`<span class="bad">FAULT: ${x.fault}</span>` : ""}
+      <span class="spacer"></span>
+      ${x.fault ? html`<button data-action="resumeExecutor">Resume executor</button>` : ""}
+      ${c.dryRun
+        ? html`<button class="danger" data-action="goLive" ${!x.ready || c.mode !== "stopped" ? raw("disabled") : ""} title="Needs: stopped, no open flips, executor connected">Go live…</button>`
+        : html`<button data-action="goPaper">Back to paper</button>`}
+    </div>`;
+}
+
 function controlBanner(c) {
   const state = c.killed ? "killed" : c.mode;
   const label = c.killed ? "KILL SWITCH ON" : { running: "Running", paused: "Paused: selling only, opening nothing new", stopped: "Stopped: not touching orders" }[c.mode];
@@ -362,6 +398,7 @@ function controlBanner(c) {
           <button data-action="pause" ${c.mode === "paused" ? raw("disabled") : ""}>Pause</button>
           <button data-action="stop" ${c.mode === "stopped" ? raw("disabled") : ""}>Stop</button>`}
       <button class="danger" data-action="kill" ${c.killed ? raw("disabled") : ""}>Kill switch</button>
+      ${executorLine(c)}
     </div>`;
 }
 
@@ -380,7 +417,7 @@ function viewOverview(first) {
       <div class="tiles section" id="ov-tiles"></div>
       <div class="grid2 section">
         <div>
-          <div class="card"><div class="chart-title"><h2 class="label">Equity, last 7 days (paper)</h2><span class="dim" id="ov-eq-note"></span></div><div class="chart" id="ov-equity"></div></div>
+          <div class="card"><div class="chart-title"><h2 class="label">Equity, last 7 days (${S.orders.paper.live ? "live" : "paper"})</h2><span class="dim" id="ov-eq-note"></span></div><div class="chart" id="ov-equity"></div></div>
           <div class="section"><h2>Open flips</h2><div id="ov-open"></div></div>
         </div>
         <div class="card"><h2 class="label">Activity</h2><div class="feed" id="ov-feed"></div></div>
@@ -601,12 +638,12 @@ async function viewProfit(first) {
   if (first) {
     put($("#main"), html`
       <div class="tiles" id="pr-tiles"></div>
-      <div class="card section"><div class="chart-title"><h2 class="label">Realized profit per day, last 30 days (paper)</h2>
+      <div class="card section"><div class="chart-title"><h2 class="label">Realized profit per day, last 30 days (${S.orders.paper.live ? "live" : "paper"})</h2>
         <span><span class="key s1"></span><span class="muted">profit</span> <span class="key neg"></span><span class="muted">loss</span>
         <button class="small ghost" data-action="toggleTable" data-target="pr-daily-table">Show table</button></span></div>
         <div class="chart" id="pr-daily"></div><div id="pr-daily-table" hidden></div>
         <p class="chart-note">Days are UTC. Only finished flips count; open flips are in equity below.</p></div>
-      <div class="card section"><div class="chart-title"><h2 class="label">Equity, last 7 days (paper): purse + buy orders + unsold items at today's buy price</h2>
+      <div class="card section"><div class="chart-title"><h2 class="label">Equity, last 7 days (${S.orders.paper.live ? "live" : "paper"}): purse + buy orders + unsold items at today's buy price</h2>
         <button class="small ghost" data-action="toggleTable" data-target="pr-eq-table">Show table</button></div>
         <div class="chart" id="pr-equity"></div><div id="pr-eq-table" hidden></div></div>`);
     if (!S.profit || Date.now() - S.profitAt > 10000) {
