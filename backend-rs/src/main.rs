@@ -6,6 +6,7 @@ mod api;
 mod config;
 mod log;
 mod market;
+mod orders;
 mod persistence;
 mod provider;
 mod score;
@@ -73,6 +74,18 @@ async fn main() {
         }
         None => None,
     };
+
+    let orders = orders::engine::Orders::load(
+        db.clone(),
+        market.clone(),
+        market::tax::BazaarFlipper::from_level(cfg.bazaar_flipper_level),
+        cfg.paper_starting_purse as f64,
+        cfg.paper_fill_percent as f64 / 100.0,
+        cfg.orders_autostart,
+    )
+    .await;
+    state.orders = Some(orders.clone());
+    tokio::spawn(orders.run());
 
     let poller = Arc::new(provider::bazaar::BazaarPoller::new(&cfg.hypixel_base_url, market.clone(), points_tx));
     state.poller = Some(poller.clone());

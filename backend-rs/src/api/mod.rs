@@ -2,6 +2,8 @@
 //! (`X-Admin-Token`), since the dashboard and the Discord bot are its only clients.
 
 use crate::market::state::MarketState;
+use crate::orders::config::RiskConfig;
+use crate::orders::engine::{Actor, ControlRequest, Orders};
 use crate::persistence::db::Database;
 use crate::persistence::market_repo::WriterStats;
 use crate::provider::bazaar::BazaarPoller;
@@ -10,7 +12,7 @@ use axum::extract::{Path, Query, Request, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,12 +28,13 @@ pub struct AppState {
     pub market: Arc<MarketState>,
     pub poller: Option<Arc<BazaarPoller>>,
     pub writer: Arc<WriterStats>,
+    pub orders: Option<Arc<Orders>>,
     admin_token: String,
 }
 
 impl AppState {
     pub fn new(admin_token: String, db: Option<Arc<Database>>, market: Arc<MarketState>, now: i64) -> AppState {
-        AppState { started_at: now, ready: AtomicBool::new(false), db, market, poller: None, writer: Arc::default(), admin_token }
+        AppState { started_at: now, ready: AtomicBool::new(false), db, market, poller: None, writer: Arc::default(), orders: None, admin_token }
     }
 
     /// Constant-time check of the `X-Admin-Token` header.
@@ -64,6 +67,14 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/flips", get(flips))
         .route("/products/{id}", get(product))
         .route("/market/status", get(market_status))
+        .route("/orders", get(orders_summary))
+        .route("/orders/history", get(orders_history))
+        .route("/flips/{id}/cancel", post(cancel_flip))
+        .route("/control", post(control))
+        .route("/config/risk", get(get_risk).put(put_risk))
+        .route("/profit", get(profit))
+        .route("/notices", get(notices))
+        .route("/audit", get(audit))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
     Router::new().route("/health", get(health)).route("/ready", get(ready)).nest("/api/v1", api).with_state(state)
 }
@@ -153,6 +164,123 @@ async fn market_status(State(s): State<Arc<AppState>>) -> Response {
         },
     }))
     .into_response()
+}
+
+/// Who is calling, from `X-Operator` (e.g. the Discord user) and `X-Source` (discord, dashboard, api).
+fn actor(h: &HeaderMap) -> Actor {
+    let clean = |name: &str, def: &str, max: usize| -> String {
+        let v: String = h.get(name).and_then(|v| v.to_str().ok()).unwrap_or("").chars().filter(|c| !c.is_control()).take(max).collect();
+        if v.trim().is_empty() {
+            def.to_string()
+        } else {
+            v.trim().to_string()
+        }
+    };
+    Actor { name: clean("X-Operator", "api", 100), source: clean("X-Source", "api", 20).to_lowercase() }
+}
+
+fn orders_of(s: &AppState) -> Result<&Arc<Orders>, Response> {
+    s.orders.as_ref().ok_or_else(|| error(StatusCode::SERVICE_UNAVAILABLE, "the order manager is not running"))
+}
+
+fn refused(m: String) -> Response {
+    error(StatusCode::CONFLICT, &m)
+}
+
+async fn orders_summary(State(s): State<Arc<AppState>>) -> Response {
+    match orders_of(&s) {
+        Ok(o) => Json(o.summary().await).into_response(),
+        Err(r) => r,
+    }
+}
+
+#[derive(Deserialize)]
+struct LimitQuery {
+    limit: Option<usize>,
+}
+
+async fn orders_history(State(s): State<Arc<AppState>>, Query(q): Query<LimitQuery>) -> Response {
+    match orders_of(&s) {
+        Ok(o) => Json(serde_json::json!({ "flips": o.history(q.limit.unwrap_or(50).clamp(1, 500)).await })).into_response(),
+        Err(r) => r,
+    }
+}
+
+async fn cancel_flip(State(s): State<Arc<AppState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let o = match orders_of(&s) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    match o.cancel_flip(&id, &actor(&headers)).await {
+        Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
+        Err(m) => refused(m),
+    }
+}
+
+async fn control(State(s): State<Arc<AppState>>, headers: HeaderMap, Json(req): Json<ControlRequest>) -> Response {
+    let o = match orders_of(&s) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    match o.control(req, &actor(&headers)).await {
+        Ok(c) => Json(serde_json::json!({"ok": true, "control": c})).into_response(),
+        Err(m) => refused(m),
+    }
+}
+
+async fn get_risk(State(s): State<Arc<AppState>>) -> Response {
+    match orders_of(&s) {
+        Ok(o) => Json(o.risk().await).into_response(),
+        Err(r) => r,
+    }
+}
+
+async fn put_risk(State(s): State<Arc<AppState>>, headers: HeaderMap, Json(r): Json<RiskConfig>) -> Response {
+    let o = match orders_of(&s) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    match o.set_risk(r, &actor(&headers)).await {
+        Ok(r) => Json(serde_json::json!({"ok": true, "risk": r})).into_response(),
+        Err(m) => error(StatusCode::BAD_REQUEST, &m),
+    }
+}
+
+async fn profit(State(s): State<Arc<AppState>>) -> Response {
+    let o = match orders_of(&s) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    match o.profit().await {
+        Ok(v) => Json(v).into_response(),
+        Err(m) => error(StatusCode::SERVICE_UNAVAILABLE, &m),
+    }
+}
+
+#[derive(Deserialize)]
+struct SinceQuery {
+    since: Option<u64>,
+}
+
+async fn notices(State(s): State<Arc<AppState>>, Query(q): Query<SinceQuery>) -> Response {
+    match orders_of(&s) {
+        Ok(o) => {
+            let (list, last) = o.notices_since(q.since.unwrap_or(0)).await;
+            Json(serde_json::json!({"notices": list, "last": last})).into_response()
+        }
+        Err(r) => r,
+    }
+}
+
+async fn audit(State(s): State<Arc<AppState>>, Query(q): Query<LimitQuery>) -> Response {
+    let o = match orders_of(&s) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    match o.audit_log(q.limit.unwrap_or(50).clamp(1, 500) as i64).await {
+        Ok(v) => Json(serde_json::json!({"entries": v})).into_response(),
+        Err(m) => error(StatusCode::SERVICE_UNAVAILABLE, &m),
+    }
 }
 
 #[cfg(test)]

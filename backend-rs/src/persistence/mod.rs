@@ -2,3 +2,4 @@
 
 pub mod db;
 pub mod market_repo;
+pub mod orders_repo;

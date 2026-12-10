@@ -24,6 +24,12 @@ pub struct AppConfig {
     pub history_minute_days: i64,
     /// Days of hourly history to keep in Postgres.
     pub history_hour_days: i64,
+    /// Play coins the paper exchange starts with.
+    pub paper_starting_purse: i64,
+    /// Fraction of the market's flow the paper exchange lets fill our orders (lower = more pessimistic), in percent.
+    pub paper_fill_percent: i64,
+    /// Start the order manager running at boot (otherwise it starts stopped). Never overrides the kill switch.
+    pub orders_autostart: bool,
 }
 
 fn str_(env: Env, k: &str, def: &str) -> String {
@@ -70,6 +76,9 @@ impl AppConfig {
             bazaar_flipper_level: int_(env, "BAZAAR_FLIPPER_LEVEL", 0).clamp(0, 2),
             history_minute_days: int_(env, "HISTORY_MINUTE_DAYS", 3).clamp(1, 60),
             history_hour_days: int_(env, "HISTORY_HOUR_DAYS", 365).clamp(7, 3650),
+            paper_starting_purse: int_(env, "PAPER_STARTING_PURSE", 100_000_000).clamp(1, 1_000_000_000_000),
+            paper_fill_percent: int_(env, "PAPER_FILL_PERCENT", 50).clamp(1, 100),
+            orders_autostart: bool_(env, "ORDERS_AUTOSTART", false),
         }
     }
 

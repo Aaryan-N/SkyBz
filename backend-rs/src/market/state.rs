@@ -14,6 +14,8 @@ pub struct MarketState {
     history: Mutex<HashMap<String, ProductHistory>>,
     flips: RwLock<Arc<Vec<Opportunity>>>,
     config: RwLock<ScoreConfig>,
+    /// The `lastUpdated` of each applied snapshot, for anything that acts on market updates (the order manager).
+    updates: tokio::sync::watch::Sender<i64>,
 }
 
 /// Summary for /api/v1/market/status and the health checks.
@@ -40,6 +42,7 @@ impl MarketState {
             history: Mutex::new(HashMap::new()),
             flips: RwLock::new(Arc::new(Vec::new())),
             config: RwLock::new(config),
+            updates: tokio::sync::watch::channel(0).0,
         }
     }
 
@@ -49,6 +52,11 @@ impl MarketState {
 
     pub fn flips(&self) -> Arc<Vec<Opportunity>> {
         self.flips.read().clone()
+    }
+
+    /// Wakes when a new snapshot has been applied and scored.
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<i64> {
+        self.updates.subscribe()
     }
 
     pub fn config(&self) -> ScoreConfig {
@@ -103,6 +111,7 @@ impl MarketState {
         }
         *self.snapshot.write() = Arc::new(snap);
         self.rescore(at);
+        self.updates.send_replace(at);
         points
     }
 
