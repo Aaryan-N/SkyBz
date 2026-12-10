@@ -5,8 +5,10 @@
 mod api;
 mod config;
 mod log;
+mod market;
 mod persistence;
 mod provider;
+mod score;
 mod util;
 
 use mimalloc::MiMalloc;
