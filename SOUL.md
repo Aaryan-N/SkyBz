@@ -100,6 +100,7 @@ Build and run:
   (rotation, blocks, cage, hotbar/menu, teleport) that disarm and alarm, rest cycle, anti-AFK, island return,
   `/autobuy resolve|settle|reset` for explicit reconciliation. `SimulatedExecutor`, `ReplayRunner`, `Benchmark`.
 - **Link to SkyFlip:** AutoBuy reads SkyFlip's socket through Fabric's object share (`skyflip:link`), read-only.
+  SkyBz does **not** do this: it is standalone.
 
 ## 6. Reuse map for SkyBz
 

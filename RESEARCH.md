@@ -149,15 +149,18 @@ dashboard and Discord can explain why a flip was flagged.
 
 ## 5. Proposed architecture
 
-Same stack as SkyFlip: **Rust backend + Java/Fabric mod + Python Discord bot**. Two deliberate differences, for you to
-approve:
+Same stack as SkyFlip: **Rust backend + Java/Fabric mod + Python Discord bot**.
 
-1. **SQLite instead of PostgreSQL + Redis.** SkyBz is single-user and local. History is roughly 2,263 products ×
-   one snapshot every 20 s; SQLite in WAL mode handles that easily, needs no container, and the backend becomes one
-   binary you can run on Windows. Same persistence pattern (write-behind queue, `now` passed in, retention jobs).
+**Decided (2026-12-10):**
+
+1. **PostgreSQL, no Redis.** Postgres for future-proofing (same database as SkyFlip, room to grow); Redis is left out
+   because SkyBz is one user and one backend, so there is nothing to fan out. Same persistence pattern as SkyFlip
+   (Flyway-style migrations, write-behind queue, `now` passed in, retention jobs).
 2. **The order manager lives in the backend, not in the mod.** That way paper trading runs 24/7 with no Minecraft
    open, the dashboard and Discord bot see the same state, and the strategy is tested in Rust with no game. The mod
    becomes a careful **executor** (AutoBuy's discipline), with its own local guards as a second line of defence.
+3. **Completely standalone.** SkyBz has no runtime link to SkyFlip: no `skyflip:link` object share, no shared
+   backend, no Talon. It gets its own Discord bot. Code from SkyFlip and AutoBuy is *copied and adapted* only.
 
 ```
  Hypixel API ──► backend (Rust, one process) ────────────────────────────────────────────────┐
@@ -257,7 +260,7 @@ docs/              ARCHITECTURE, CONFIGURATION, SCORING, ORDERS, DISCORD_BOT, SE
 - Alerts (to the in-game toasts, dashboard and Discord): big flips, fills, outbid, stop-loss, errors, API down /
   stale data, mod disconnected, low purse, daily limit near, kill switch toggled.
 
-### 5.5 Discord bot (Talon's structure)
+### 5.5 Discord bot (a new bot, built the way Talon is)
 
 - Locked to your Discord user id, plus an optional allowlist (`OWNER_ID`, `ALLOWED_USER_IDS`); everyone else gets 🚫.
   No role-based access (stricter than Talon). Works in one guild and channel you choose (`/setup`).
