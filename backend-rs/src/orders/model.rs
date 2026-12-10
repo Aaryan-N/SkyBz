@@ -115,6 +115,19 @@ pub struct Flip {
     /// A claim brought nothing (inventory full): don't claim again before this.
     #[serde(default)]
     pub claim_wait_until: i64,
+    /// Sell offers or instant sells refused in a row (items not in the inventory, say); a listing resets it.
+    #[serde(default)]
+    pub sell_refusals: u32,
+    /// Don't list or sell again before this; `i64::MAX` once it has given up (Start tries again).
+    #[serde(default)]
+    pub sell_wait_until: i64,
+}
+
+impl Flip {
+    /// Gave up listing after repeated refusals: waits for the player.
+    pub fn sell_stuck(&self) -> bool {
+        self.sell_wait_until == i64::MAX
+    }
 }
 
 impl Flip {

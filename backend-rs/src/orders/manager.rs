@@ -34,6 +34,8 @@ const NOTICES_KEPT: usize = 500;
 const CLOSED_KEPT: usize = 200;
 /// After a claim that brought nothing (inventory full), wait this long before claiming again.
 const CLAIM_RETRY_MS: i64 = 60_000;
+/// After a refused sell offer or instant sell: wait this long before the next try, then give up.
+const SELL_RETRY_MS: [i64; 2] = [60_000, 300_000];
 
 /// Rounds a price up to the 0.1-coin grid (for floors we must not go below).
 fn ceil_tick(price: f64) -> f64 {
@@ -210,7 +212,8 @@ impl Manager {
         self.flips
             .values()
             .map(|f| {
-                let listing = (f.state == FlipState::Selling && f.held > 0) || (f.buy.state == OrderState::Filled && f.buy.pending);
+                let listing =
+                    (f.state == FlipState::Selling && f.held > 0 && !f.sell_stuck()) || (f.buy.state == OrderState::Filled && f.buy.pending);
                 f.live_orders().max(usize::from(listing))
             })
             .sum()
@@ -267,6 +270,16 @@ impl Manager {
     pub fn set_mode(&mut self, mode: RunMode) -> Result<(), String> {
         if mode != RunMode::Stopped && self.control.killed {
             return Err("the kill switch is on: reset it first".into());
+        }
+        // Start tries again whatever gave up listing (the player has had a chance to fix it).
+        if mode == RunMode::Running {
+            for f in self.flips.values_mut() {
+                if f.sell_stuck() {
+                    f.sell_refusals = 0;
+                    f.sell_wait_until = 0;
+                    self.dirty.insert(f.id.clone());
+                }
+            }
         }
         self.control.mode = mode;
         Ok(())
@@ -450,6 +463,8 @@ impl Manager {
                 stop_buying: false,
                 flip_failed: false,
                 claim_wait_until: 0,
+                sell_refusals: 0,
+                sell_wait_until: 0,
             };
             let msg = format!("Buying {} {} at {:.1} (expect {:.0} profit)", qty, o.product_id, price, f.expected_profit);
             self.notify(now, "opened", Some(&f), Some(cost), msg);
@@ -477,6 +492,10 @@ impl Manager {
                 if let Some(o) = f.order_mut(&order_id) {
                     o.state = OrderState::Open;
                     o.pending = false;
+                    if o.side == Side::Sell {
+                        f.sell_refusals = 0;
+                        f.sell_wait_until = 0;
+                    }
                 }
             }
             Event::Rejected { order_id, reason, .. } => {
@@ -484,16 +503,23 @@ impl Manager {
                 if f.buy.id == order_id && f.buy.state == OrderState::Filled && f.buy.unclaimed() > 0 {
                     f.flip_failed = true;
                 }
+                let mut refused_listing = false;
                 if let Some(o) = f.order_mut(&order_id) {
                     o.pending = false;
                     if o.state == OrderState::Placing {
                         o.state = OrderState::Cancelled;
                         if o.side == Side::Sell {
                             f.held += o.amount;
+                            refused_listing = true;
                         }
                     }
                 }
                 notice = Some(("rejected", None, format!("Exchange refused an action on {}: {}", f.product_id, reason)));
+                if refused_listing {
+                    if let Some(gave_up) = sell_refused(f, now, &reason) {
+                        notice = Some(("error", None, gave_up));
+                    }
+                }
             }
             Event::Filled { order_id, amount, .. } => {
                 let Some(o) = f.order_mut(&order_id) else { return };
@@ -578,6 +604,9 @@ impl Manager {
             Event::InstaSellFailed { reason, .. } => {
                 f.insta_pending = false;
                 notice = Some(("error", None, format!("Instant sell of {} failed: {}", f.product_id, reason)));
+                if let Some(gave_up) = sell_refused(f, now, &reason) {
+                    notice = Some(("error", None, gave_up));
+                }
             }
         }
         let id = f.id.clone();
@@ -756,7 +785,7 @@ pub fn manage(
             s.pending = true;
             return true;
         }
-        if f.held > 0 {
+        if f.held > 0 && now >= f.sell_wait_until {
             if p.is_some_and(|p| !p.bids.is_empty()) {
                 out.push(Action::InstaSell { flip_id: fid, product_id: pid, amount: f.held });
                 f.insta_pending = true;
@@ -779,7 +808,7 @@ pub fn manage(
             }
         }
         // Items in the inventory: list them (a second offer may sit beside the first while it sells).
-        if f.held > 0 && live.len() < 2 {
+        if f.held > 0 && live.len() < 2 && now >= f.sell_wait_until {
             let price = market.unwrap_or(floor_even).max(floor_even);
             let amount = f.held.min((MAX_SELL_OFFER_COINS / price).floor() as i64);
             if amount < 1 {
@@ -804,6 +833,25 @@ pub fn manage(
 }
 
 /// Test helpers shared with the live exchange's tests.
+/// A sell offer or instant sell was refused: wait before the next try, and after the third in a row stop trying
+/// until the player presses Start. Returns the message when it gives up.
+fn sell_refused(f: &mut Flip, now: i64, reason: &str) -> Option<String> {
+    f.sell_refusals += 1;
+    match SELL_RETRY_MS.get(f.sell_refusals as usize - 1) {
+        Some(wait) => {
+            f.sell_wait_until = now + wait;
+            None
+        }
+        None => {
+            f.sell_wait_until = i64::MAX;
+            Some(format!(
+                "Gave up selling {} {} after {} refusals in a row ({}). Check the items are in your inventory, then press Start to try again",
+                f.held, f.product_id, f.sell_refusals, reason
+            ))
+        }
+    }
+}
+
 #[cfg(test)]
 pub mod tests_support {
     use super::*;
@@ -1167,6 +1215,49 @@ mod tests {
         let a = m.tick(40, &s, &o, 1e9);
         let Action::Place { side: Side::Sell, price, amount, .. } = &a[0] else { panic!("{:?}", a) };
         assert_eq!((*price, *amount), (119.9, 1000));
+    }
+
+    #[test]
+    fn a_refused_sell_offer_backs_off_then_gives_up_until_start() {
+        let mut m = running();
+        m.risk.use_flip_order = false;
+        let s = snap(100.0, 120.0);
+        let o = [opp(100.1, 119.9)];
+        let a = m.tick(0, &s, &o, 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 1000 }, 10);
+        let a = m.tick(20, &s, &o, 1e9);
+        ack(&mut m, &a, 20);
+        let fid = f.id.clone();
+        let sells = |a: &[Action]| a.iter().filter(|x| matches!(x, Action::Place { side: Side::Sell, .. })).count();
+        let refuse = |m: &mut Manager, a: &[Action], now: i64| {
+            for x in a {
+                if let Action::Place { side: Side::Sell, order_id, .. } = x {
+                    m.on_event(Event::Rejected { flip_id: fid.clone(), order_id: order_id.clone(), reason: "0 in your inventory".into() }, now);
+                }
+            }
+        };
+        // First try, refused: nothing again for a minute.
+        let a = m.tick(40, &s, &o, 1e9);
+        assert_eq!(sells(&a), 1, "{:?}", a);
+        refuse(&mut m, &a, 41);
+        assert_eq!(sells(&m.tick(1_000, &s, &o, 1e9)), 0);
+        // Second try after the minute, refused: five minutes.
+        let a = m.tick(61_100, &s, &o, 1e9);
+        assert_eq!(sells(&a), 1, "{:?}", a);
+        refuse(&mut m, &a, 61_100);
+        assert_eq!(sells(&m.tick(200_000, &s, &o, 1e9)), 0);
+        // Third refusal: gives up and says so.
+        let a = m.tick(362_000, &s, &o, 1e9);
+        assert_eq!(sells(&a), 1, "{:?}", a);
+        refuse(&mut m, &a, 362_000);
+        assert!(only_flip(&m).sell_stuck());
+        assert!(m.notices_since(0).iter().any(|n| n.message.contains("Gave up selling")));
+        assert_eq!(sells(&m.tick(10_000_000, &s, &o, 1e9)), 0);
+        // Start tries again.
+        m.set_mode(RunMode::Running).unwrap();
+        assert_eq!(sells(&m.tick(10_000_100, &s, &o, 1e9)), 1);
     }
 
     #[test]
