@@ -1,0 +1,36 @@
+# Gradle / Java
+.gradle/
+build/
+out/
+bin/
+*.class
+*.log
+logs/
+run/
+.kotlin/
+
+# Rust
+backend-rs/target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# Secrets / local config
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Local data
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/

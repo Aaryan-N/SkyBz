@@ -1,0 +1,26 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        mavenCentral()
+        maven {
+            name = 'Fabric'
+            url = 'https://maven.fabricmc.net/'
+            content { includeGroupByRegex 'net\\.fabricmc.*' }
+        }
+    }
+}
+
+rootProject.name = 'skybz'
+
+include 'shared'
+include 'mod-core'
+
+// The Fabric module needs maven.fabricmc.net and Mojang's servers to resolve Minecraft.
+// Pass -Pskybz.skipMod=true (or set SKYBZ_SKIP_MOD=true) to build everything else
+// on machines where those hosts are unreachable.
+def skipMod = providers.gradleProperty('skybz.skipMod').map { it.toBoolean() }
+        .orElse(providers.environmentVariable('SKYBZ_SKIP_MOD').map { it.toBoolean() })
+        .getOrElse(false)
+if (!skipMod) {
+    include 'minecraft-mod'
+}

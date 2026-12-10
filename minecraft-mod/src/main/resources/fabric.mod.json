@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "skybz",
+  "version": "${version}",
+  "name": "SkyBz",
+  "description": "Hypixel SkyBlock Bazaar flipper: live flips, open orders and the order executor for the SkyBz backend.",
+  "authors": ["SkyBz contributors"],
+  "contact": {
+    "sources": "https://github.com/Aaryan-N/SkyBz",
+    "issues": "https://github.com/Aaryan-N/SkyBz/issues"
+  },
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.skybz.mod.SkyBzMod"]
+  },
+  "depends": {
+    "fabricloader": ">=${loader_version}",
+    "minecraft": "~${minecraft_version}",
+    "java": ">=25",
+    "fabric-api": "*"
+  }
+}

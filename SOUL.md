@@ -116,7 +116,8 @@ Build and run:
   ↔ JSON), `ConfigLoader` strictness, journal write-ahead pattern, `PurseCeiling`, `StaffCheck`, `BoosterCookie`,
   `ChatSignal` (system-message-only matching), `RestCycle`, `AntiAfk`, `IslandReturn`, Java2D preview rendering.
 - Talon: the whole skeleton (config, api, embeds helpers, views with ConfirmModal, persistent custom ids, feed
-  long-poll, store), restyled with SkyBz's own name, colours and footer.
+  long-poll, store), copied into a new, separate bot with its own name, colours and footer. SkyBz never talks to
+  Talon or SkyFlip.
 
 **Needs adapting for the bazaar:**
 

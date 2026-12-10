@@ -1,0 +1,11 @@
+// Minecraft-independent client logic: backend connection, state, config, the executor state machine and the UI
+// toolkit. Rendering goes through a small Canvas interface so all of this compiles, runs and is tested without
+// Minecraft; the Fabric module only adapts Canvas, input and Bazaar menus to the game.
+description = 'SkyBz client core (Minecraft-independent)'
+
+dependencies {
+    api project(':shared')
+    // Minecraft ships Gson; the mod does not bundle its own copy.
+    compileOnly "com.google.code.gson:gson:${gson_version}"
+    testImplementation "com.google.code.gson:gson:${gson_version}"
+}

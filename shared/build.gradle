@@ -1,0 +1,32 @@
+// Dependency-free protocol + domain vocabulary of the Minecraft client (the Rust backend in backend-rs speaks the same protocol).
+description = 'SkyBz shared protocol, models and Bazaar maths'
+
+dependencies {
+    testImplementation "com.google.code.gson:gson:${gson_version}"
+}
+
+def generatedDir = layout.buildDirectory.dir('generated/sources/buildinfo/java')
+tasks.register('generateBuildInfo') {
+    def ver = project.version.toString()
+    def proto = project.protocol_version.toString()
+    inputs.property('version', ver)
+    inputs.property('protocol', proto)
+    outputs.dir(generatedDir)
+    doLast {
+        def f = generatedDir.get().file('dev/skybz/shared/BuildInfo.java').asFile
+        f.parentFile.mkdirs()
+        f.text = """package dev.skybz.shared;
+
+/** Generated at build time. */
+public final class BuildInfo {
+    public static final String VERSION = "${ver}";
+    public static final int PROTOCOL_VERSION = ${proto};
+
+    private BuildInfo() {}
+}
+"""
+    }
+}
+sourceSets.main.java.srcDir(generatedDir)
+tasks.named('compileJava') { dependsOn 'generateBuildInfo' }
+tasks.matching { it.name == 'spotlessJava' }.configureEach { dependsOn 'generateBuildInfo' }
