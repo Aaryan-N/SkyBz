@@ -86,7 +86,7 @@ It fills most of the screen; its scale follows the screen (or set one in Setting
   filled against the market.
 - **Activity:** what the backend did.
 - **Executor:** mode, what it sees, going live, and your limits: most per order, purse reserve, commands per hour,
-  click pace, menu step and Assist timeouts, off after N failures, the Assist ping, and recording menus.
+  click pace (preset; exact delays on Settings), menu step and Assist timeouts, off after N failures, the Assist ping, and recording menus.
 - **Strategy:** the backend's trading rules (budget, slots, batches per product, Flip Order, margins, timings,
   white/blacklist), edited and saved in game. Paper and live each keep their own.
 - **Settings:** connection, window scale and theme; the HUD (layout, scale, corner, offsets, sections); the Bazaar
@@ -154,13 +154,31 @@ would. **Hypixel counts this as macroing: it can get the account banned or the p
 risk, and stay at the keyboard.
 
 How it works: the backend queues one command at a time (place, reprice, cancel, claim, sell instantly, or read
-Manage Orders); the mod polls for it, does it in game, and reports what Hypixel showed and said. Fills are found by
-reading Manage Orders every minute and whenever Hypixel says an order was filled.
+Manage Orders); the mod polls for it, does it in game, and reports what Hypixel showed and said.
+
+**Where every order is.** Besides each command's own answer, the mod sends the backend every Bazaar message that no
+command caused, numbered so none is applied twice: Hypixel's "Your Buy Order for 64x … was filled!" (the order is
+marked filled at once and Flip Order follows), and anything you do by hand. A buy order you cancel is matched by its
+refund (the coins say how many were still unfilled), a sell offer by the items returned, a hand claim by its amount
+and price, and SkyBz takes them off its books or counts them instead of losing track. A message it cannot match to
+exactly one of its orders makes it read Manage Orders, which it also does every minute while orders are open. Orders
+you place by hand are noted and left alone. Only an order that is missing from Manage Orders twice with no message to
+explain it stops everything (below).
 
 Safety, in layers:
 
+- **It paces itself like a player** (SkyFlip AutoBuy's delays): each click, sign and command waits 650 ms ± 250 ms
+  (a fresh random draw every time) counted from the moment its menu appeared, and commands are 4 s ± 2.5 s apart.
+  Change both on the Settings page or with the pace presets on the Executor page.
+- **Staff checks** (SkyFlip AutoBuy's, all on): the executor switches off at once, with an alarm, when the camera
+  turns without your mouse, a block appears next to you, you are caged, the hotbar slot or a menu changes without a
+  key press, or you are teleported. Your own keys and mouse explain anything for 3 seconds; Hypixel's announced
+  reboot transfers ("Evacuating to Hub…") and the executor's own /privateisland do not count.
+- **Rest cycle** (off by default, Settings page): run for 240 ± 30 minutes, log out for 120 ± 20, log back in, go to
+  your island and switch the executor back on in the same mode. Being sent to the AFK lobby logs out for 5 minutes
+  the same way.
 - **The mod checks before every click**, with limits the backend cannot change: most coins per buy order (default
-  5M), a purse reserve it never goes below (default 1M), and commands per hour (400). On the confirm screen it checks
+  5M), a purse reserve it never goes below (default 1M), and commands per hour (120). On the confirm screen it checks
   the price, amount, total and product against the command, and closes the menu if anything differs. A sell offer
   needs exactly the order's amount of the item in your inventory (Hypixel lists all of it).
 - **It fails closed.** Every step has a deadline. An unexpected menu, a closed menu or a Hypixel refusal ends the
