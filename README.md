@@ -72,17 +72,66 @@ Fabric 26.3 (Java 25), with Fabric API. Build it with `./gradlew build`; the jar
 First time in game: `/skybz token <ADMIN_TOKEN from .env>` (or paste it in the window's Settings page). The token is
 kept in `config/skybz/credentials.json`, apart from the other settings in `config/skybz/config.json`.
 
-- **Right Control** (rebindable under Controls → SkyBz) opens the window: **Overview** (Start / Pause / Stop /
-  Kill switch with a confirmation, equity, purse, committed coins, today's profit, open flips), **Orders** (buy and
-  sell progress, Stop buying), **Flips** (the backend's top 100, the ones being traded marked `*`), **Activity**,
-  **Executor** (live trading, below) and **Settings** (address, token, audit name, overlay corner and rows, toasts,
-  theme).
-- **Overlay** in a corner of the screen: mode and PAPER/LIVE, equity and its change, today's profit, slots and the first
-  open flips with buy (teal) and sell (green) progress. Toasts for sales, stop-losses, errors and kill switch changes.
+### The window (Right Control)
+
+It fills most of the screen; its scale follows the screen (or set one in Settings).
+
+- **Overview:** Start / Pause / Stop / Kill (with a confirmation), equity, purse, coins in play, today and the last
+  hour, the executor, and every open position with where its orders stand.
+- **Positions:** each batch's buy and sell order, filled amounts, and whether it is top of the book, matched or
+  outbid. Also has Stop buying.
+- **Market:** SkyBz's ranked opportunities. Search them and sort by profit/h, margin, flow, risk or score; pick one
+  to see its full scoring (fill times, competition, rejections, warnings, 7-day median).
+- **My orders:** your own Bazaar orders (read from Manage Orders and chat), each marked top / matched / outbid /
+  filled against the market.
+- **Activity:** what the backend did.
+- **Executor:** mode, what it sees, going live, and your limits: most per order, purse reserve, commands per hour,
+  click pace, menu step and Assist timeouts, off after N failures, the Assist ping, and recording menus.
+- **Strategy:** the backend's trading rules (budget, slots, batches per product, Flip Order, margins, timings,
+  white/blacklist), edited and saved in game. Paper and live each keep their own.
+- **Settings:** connection, window scale and theme; the HUD (layout, scale, corner, offsets, sections); the Bazaar
+  overlays (panel, slot colours, tooltip lines, side, scale); alerts (outbid in chat, sounds, toasts); your Bazaar
+  tax (1.25 / 1.125 / 1 %).
+
+### The HUD
+
+Shown in a corner (compact, normal or detailed): PAPER/LIVE and mode, equity and gain, today, slots, purse, coins in
+play and the last hour; warnings (kill switch, executor fault, live with the executor off, no Cookie Buff, stale
+data); open positions with buy and sell bars and their standing; the executor; your own orders; the best
+opportunities now. Toasts for sales, stop-losses, fills, outbids and errors.
+
+### Bazaar menu overlays
+
+Like SkyFlip's auction overlays, a panel beside Hypixel's Bazaar menus:
+
+- **Product page:** best buy and sell orders, spread, the flip at the top of the book with profit per item after
+  tax, flow per hour and SkyBz's score, risk and warnings.
+- **Manage Orders:** each order coloured on its slot (green top, yellow matched, red outbid, blue filled), with
+  counts, coins in orders, and the price to beat in its tooltip.
+- **Order options:** for the order you clicked, the Flip Order price and the profit after tax.
+- **Amount / price / confirm screens:** suggested prices (top, match), margins and break-even, and a check of what
+  you are about to confirm.
+- **Category pages:** products worth flipping are highlighted.
+
+Outbid and filled alerts work for your own orders too, from Manage Orders and the Bazaar chat messages.
+
+### Keys (Options → Controls → SkyBz)
+
+| Key | Does |
+|---|---|
+| Right Control | Opens the window |
+| F7 | Trading: start / pause |
+| F8 | Executor: Assist on/off |
+| F9 | Executor: Auto (press twice within 3 s) |
+| F10 | Executor off, at once |
+| O | Opens Manage Orders |
+| (unbound) | Show/hide the HUD, HUD layout, trading stop, kill switch (press twice), open the Bazaar |
+
+The executor keys, start/pause and the kill switch also work inside menus.
 
 | Command | Does |
 |---|---|
-| `/skybz` | Opens the window (`/skybz orders`, `flips`, `activity`, `settings` open that page) |
+| `/skybz` | Opens the window (`/skybz positions`, `market`, `myorders`, `activity`, `executor`, `strategy`, `settings` open that page) |
 | `/skybz status` | Mode, equity, profit today and open flips in chat |
 | `/skybz start` / `pause` / `stop` | Controls the order manager |
 | `/skybz kill confirm [reason]` | Kill switch (plain `/skybz kill` only explains) |
@@ -119,10 +168,16 @@ Safety, in layers:
   *unknown* and the backend **stops sending anything** until you check Manage Orders in game and press **Resume**
   (window, dashboard or `/resume`). The same happens when a command goes unanswered for 2 minutes, or when one of
   SkyBz's orders goes missing from Manage Orders twice (cancelled by hand?).
-- **Live has its own, smaller risk limits**, used instead of the paper ones while live: 10M budget, 2.5M per product,
-  3 orders, one new flip per market update, 4% minimum margin, risk at most 20%, 6% stop-loss, at least 60 items an
-  hour, 250k smallest order, 50M bought per day, at most 10 reprices a minute apart. Change them on the dashboard's
-  Config page while live; the paper limits are kept apart.
+- **Live has its own, smaller risk limits**, used instead of the paper ones while live. Defaults for a fresh
+  install: 20M budget, 4M per product, 6 order slots, one new batch per market update, 2 batches per product,
+  orders of at most 4,480 items, 4% minimum margin, risk at most 20%, 6% stop-loss, at least 60 items an hour, 250k
+  smallest order, 100M bought per day, re-bids at most once a minute (no cap on how many), Flip Order on. Limits
+  already saved are kept; change them on the Strategy page in game or the dashboard's Config page while live.
+- **Flip Order:** a filled buy order is opened with a right click in Manage Orders (a left click would claim it),
+  then Order options → Flip Order → the price. In Assist the executor stops at Order options and asks you to click
+  Flip Order and type the price it names.
+- **Hypixel's price warning:** if Hypixel shows its extra confirmation for a price far from the usual one, the
+  executor stops with a fault instead of clicking through it. Close it, check Manage Orders, then Resume.
 - **Switching needs a clean slate:** SkyBz stopped, no flips open, the database on, and the executor connected in
   SkyBlock in Assist or Auto. Live never starts by itself, also not after a restart.
 - **F10** (rebindable, works inside menus) switches the executor off at once. Its journal is in
