@@ -49,6 +49,9 @@ impl Point {
 
 #[derive(Default, Debug)]
 pub struct ProductHistory {
+    /// When the oldest point still represented was taken (bucket closes overwrite their first point, so it is kept
+    /// separately).
+    first_at: Option<i64>,
     raw: VecDeque<Point>,
     five_min: VecDeque<Point>,
     hourly: VecDeque<Point>,
@@ -83,6 +86,7 @@ impl ProductHistory {
         if self.raw.back().is_some_and(|last| p.at <= last.at) {
             return;
         }
+        self.note_first(p.at);
         self.raw.push_back(p);
         while self.raw.front().is_some_and(|f| p.at - f.at > RAW_WINDOW_MS) {
             self.raw.pop_front();
@@ -93,8 +97,15 @@ impl ProductHistory {
 
     /// Restores an older close straight into the buckets (startup restore from Postgres, oldest first).
     pub fn restore(&mut self, p: Point) {
+        self.note_first(p.at);
         push_bucket(&mut self.five_min, p, FIVE_MIN_MS, FIVE_MIN_KEEP);
         push_bucket(&mut self.hourly, p, HOUR_MS, HOURS_KEEP);
+    }
+
+    fn note_first(&mut self, at: i64) {
+        // History is never older than the 7-day hourly window.
+        let floor = self.hourly.back().map(|l| l.at - HOURS_KEEP as i64 * HOUR_MS).unwrap_or(i64::MIN);
+        self.first_at = Some(self.first_at.map_or(at, |f| f.min(at)).max(floor));
     }
 
     pub fn latest(&self) -> Option<&Point> {
@@ -134,10 +145,9 @@ impl ProductHistory {
         (bid_ups as f64 / span_h, ask_downs as f64 / span_h)
     }
 
-    /// Hours of history held (from the oldest hourly close to the newest point).
+    /// Hours of history held (from the oldest point still represented to `now`).
     pub fn coverage_hours(&self, now: i64) -> f64 {
-        let oldest = [self.hourly.front(), self.five_min.front(), self.raw.front()].into_iter().flatten().map(|p| p.at).min();
-        oldest.map(|o| (now - o).max(0) as f64 / HOUR_MS as f64).unwrap_or(0.0)
+        self.first_at.map(|f| (now - f).max(0) as f64 / HOUR_MS as f64).unwrap_or(0.0)
     }
 }
 
@@ -172,6 +182,14 @@ mod tests {
         let (bid, ask) = h.churn_per_hour(89 * 20 * 1000);
         assert!((bid - 44.0 / (89.0 * 20.0 / 3600.0)).abs() < 1e-9);
         assert_eq!(ask, 0.0);
+    }
+
+    #[test]
+    fn coverage_survives_a_bucket_close_overwriting_the_restored_point() {
+        let mut h = ProductHistory::default();
+        h.restore(pt(0, 100.0, 110.0));
+        h.push(pt(150, 101.0, 111.0)); // same 5-minute bucket: replaces the restored close
+        assert!((h.coverage_hours(150_000) - 150.0 / 3600.0).abs() < 1e-12);
     }
 
     #[test]

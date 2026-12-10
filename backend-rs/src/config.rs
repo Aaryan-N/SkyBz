@@ -97,6 +97,47 @@ impl AppConfig {
     }
 }
 
+/// Parses `KEY=value` lines (comments, blank lines and `export ` prefixes allowed; values may be quoted).
+pub fn parse_dotenv(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|line| {
+            let line = line.trim();
+            let line = line.strip_prefix("export ").unwrap_or(line);
+            if line.is_empty() || line.starts_with('#') {
+                return None;
+            }
+            let (k, v) = line.split_once('=')?;
+            let k = k.trim();
+            if k.is_empty() || !k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                return None;
+            }
+            let v = v.trim();
+            let v = v
+                .strip_prefix('"')
+                .and_then(|x| x.strip_suffix('"'))
+                .or_else(|| v.strip_prefix('\'').and_then(|x| x.strip_suffix('\'')))
+                .unwrap_or(v);
+            Some((k.to_string(), v.to_string()))
+        })
+        .collect()
+}
+
+/// Loads `.env` from the working directory or its parent (the repository root when running from backend-rs) into the
+/// process environment. Variables that are already set win, so compose and the shell can override the file.
+/// Returns the file that was loaded.
+pub fn load_dotenv() -> Option<std::path::PathBuf> {
+    let cwd = std::env::current_dir().ok()?;
+    let path = [cwd.join(".env"), cwd.join("..").join(".env")].into_iter().find(|p| p.is_file())?;
+    let text = std::fs::read_to_string(&path).ok()?;
+    for (k, v) in parse_dotenv(&text) {
+        if std::env::var_os(&k).is_none() {
+            // Safe: called once at startup, before any other thread exists.
+            unsafe { std::env::set_var(k, v) };
+        }
+    }
+    Some(path)
+}
+
 /// Removes credentials embedded in URLs (user:pass@host, password=...).
 pub fn redact_url(url: &str) -> String {
     let a = regex::Regex::new(r"//[^/@]*@").unwrap().replace_all(url, "//***@").into_owned();
@@ -127,6 +168,12 @@ mod tests {
         let c = cfg(&[("ADMIN_TOKEN", "0123456789abcdef0123"), ("DATABASE_PASSWORD", "pw"), ("PORT", "9000")]);
         assert!(c.validate().is_empty());
         assert_eq!(c.port, 9000);
+    }
+
+    #[test]
+    fn dotenv_lines() {
+        let v = parse_dotenv("# c\n\nA=1\nexport B = \"two words\"\nC='x'\nbad line\n=nokey\nD=a=b\n");
+        assert_eq!(v, vec![("A".into(), "1".into()), ("B".into(), "two words".into()), ("C".into(), "x".into()), ("D".into(), "a=b".into())]);
     }
 
     #[test]

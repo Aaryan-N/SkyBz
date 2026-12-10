@@ -20,7 +20,11 @@ static GLOBAL: MiMalloc = MiMalloc;
 
 #[tokio::main]
 async fn main() {
+    let dotenv = config::load_dotenv();
     crate::log::init();
+    if let Some(p) = dotenv {
+        tracing::info!(target: "CONFIG", "Loaded settings from {}", p.display());
+    }
     let cfg = config::AppConfig::from_environment();
     tracing::info!(target: "SERVER", "SkyBz backend {} starting: {}", env!("SKYBZ_VERSION"), cfg.describe());
     let problems = cfg.validate();
