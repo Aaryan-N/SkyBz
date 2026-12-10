@@ -34,6 +34,10 @@ public final class ClientContext {
     /** Lines for the player's chat, written from any thread and printed by the game thread. */
     public final ConcurrentLinkedQueue<String> chat = new ConcurrentLinkedQueue<>();
     private final List<Toast> toasts = new ArrayList<>();
+    /** The player's own Bazaar orders, for outbid and fill alerts. */
+    public final dev.skybz.client.bazaar.OrderWatch watch = new dev.skybz.client.bazaar.OrderWatch();
+    /** Sounds the game should play: "outbid", "filled", "assist". Drained by the game thread. */
+    public final ConcurrentLinkedQueue<String> sounds = new ConcurrentLinkedQueue<>();
     /** The in-game executor; null until the game attaches one (and in tests that don't). */
     public volatile dev.skybz.client.exec.BazaarExecutor executor;
     public volatile dev.skybz.client.exec.ExecutorLink link;
@@ -97,8 +101,49 @@ public final class ClientContext {
         }
     }
 
-    /** Called every client tick: turns new backend notices into toasts. */
+    /** A chat line from the server: fills of the player's own orders. */
+    public void onChat(String line, long now) {
+        var a = watch.onChat(line, client.book, now);
+        if (a != null) {
+            if (config.alertFilledSound) {
+                sounds.add("filled");
+            }
+            toast(new Toast("Order filled", a.text(), Tone.GOOD, now + TOAST_MS));
+        }
+    }
+
+    /** Shows a toast now (when toasts are on). */
+    public void notify(String title, String body, Tone tone, long now) {
+        toast(new Toast(title, body, tone, now + TOAST_MS));
+    }
+
+    private void toast(Toast t) {
+        if (!config.toasts) {
+            return;
+        }
+        synchronized (toasts) {
+            toasts.add(t);
+            while (toasts.size() > 4) {
+                toasts.remove(0);
+            }
+        }
+    }
+
+    /** Called every client tick: turns new backend notices into toasts, and checks your orders against the market. */
     public void tick(long now) {
+        for (var a : watch.check(client.book)) {
+            if (a.kind() == dev.skybz.client.bazaar.OrderWatch.Kind.OUTBID) {
+                if (config.alertOutbidChat) {
+                    chat.add(a.text());
+                }
+                if (config.alertOutbidSound) {
+                    sounds.add("outbid");
+                }
+                toast(new Toast("Outbid: " + a.order().name(), a.text(), Tone.WARN, now + TOAST_MS));
+            } else if (a.kind() == dev.skybz.client.bazaar.OrderWatch.Kind.BACK_ON_TOP && config.alertOutbidChat) {
+                chat.add(a.text());
+            }
+        }
         Api.Notice n;
         while ((n = client.newNotices.poll()) != null) {
             Toast t = toastFor(n, now);
