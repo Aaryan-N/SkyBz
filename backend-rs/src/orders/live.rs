@@ -454,14 +454,20 @@ impl LiveExchange {
 
     /// Applies a Bazaar message no command caused. Fills are absolute (the order is now filled to here), so applying
     /// one that a sync already saw changes nothing.
-    pub fn observe(&mut self, ob: &Observation, open: &[&Flip], notes: &mut Vec<Note>) -> Vec<Event> {
-        let mut out = Vec::new();
+    /// False for an observation already applied (sent again because its answer was lost); records it otherwise.
+    pub fn accept(&mut self, ob: &Observation) -> bool {
         if let Some((session, seq)) = &self.last_observation {
             if *session == ob.session && ob.seq <= *seq {
-                return out;
+                return false;
             }
         }
         self.last_observation = Some((ob.session.clone(), ob.seq));
+        true
+    }
+
+    /// Applies an observation; call `accept` first.
+    pub fn observe(&mut self, ob: &Observation, open: &[&Flip], notes: &mut Vec<Note>) -> Vec<Event> {
+        let mut out = Vec::new();
         let name = ob.name.clone().unwrap_or_default();
         let amount = ob.amount.unwrap_or(0);
         // Our orders the message could be about: same side, and the same product when the message names one.
@@ -786,6 +792,9 @@ mod tests {
         let open: Vec<Flip> = m.open_flips().cloned().collect();
         let refs: Vec<&Flip> = open.iter().collect();
         let mut notes = Vec::new();
+        if !x.accept(ob) {
+            return notes;
+        }
         for ev in x.observe(ob, &refs, &mut notes) {
             m.on_event(ev, now);
         }
