@@ -76,6 +76,10 @@ pub fn entry_check(o: &Opportunity, r: &RiskConfig, pos: Position, cooldown_unti
     if r.blacklist.iter().any(|b| b == id) {
         return Err("blacklisted".into());
     }
+    // Bought essence goes to the essence balance, not the inventory, so it can never be listed as a sell offer.
+    if id.starts_with("ESSENCE_") {
+        return Err("essence goes to your essence balance and can't be listed".into());
+    }
     if !r.whitelist.is_empty() && !r.whitelist.iter().any(|w| w == id) {
         return Err("not on the whitelist".into());
     }
@@ -960,6 +964,8 @@ mod tests {
         let o = opp(100.1, 119.9);
         assert!(entry_check(&o, &r, Position::default(), None, 0).is_ok());
         assert_eq!(entry_check(&o, &r, Position { batches: 1, buying: true, committed: 0.0 }, None, 0).unwrap_err(), "already buying it");
+        let essence = crate::orders::manager::tests_support::opp("ESSENCE_FOREST", 141.9, 195.2);
+        assert!(entry_check(&essence, &r, Position::default(), None, 0).unwrap_err().contains("essence"));
         let bl = RiskConfig { blacklist: vec![ID.into()], ..r.clone() };
         assert_eq!(entry_check(&o, &bl, Position::default(), None, 0).unwrap_err(), "blacklisted");
         let wl = RiskConfig { whitelist: vec!["OTHER".into()], ..r.clone() };
