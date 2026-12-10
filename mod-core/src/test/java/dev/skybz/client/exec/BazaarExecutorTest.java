@@ -34,6 +34,9 @@ class BazaarExecutorTest {
         final List<String> clicked = new ArrayList<>();
         BazaarExecutor x;
 
+        /** /bz NAME shows search results first. */
+        boolean searchFirst;
+
         private Slot slot(int i, String name, String... lore) {
             return new Slot(i, name, List.of(lore), null, false, 1);
         }
@@ -64,6 +67,11 @@ class BazaarExecutorTest {
             }
             Slot s = menu.slots().stream().filter(z -> z.index() == index).findFirst().orElseThrow();
             clicked.add(s.name());
+            if (menu.title().startsWith("Bazaar ➜ \"") && s.name().equals(NAME)) {
+                open("Mining ➜ " + NAME, slot(10, BazaarText.CREATE_BUY_ORDER), slot(11, BazaarText.CREATE_SELL_OFFER), slot(12, BazaarText.SELL_INSTANTLY),
+                        slot(13, NAME));
+                return true;
+            }
             switch (s.name()) {
                 case BazaarText.CREATE_BUY_ORDER -> open("How many do you want?", slot(0, "Buy a stack!"), slot(1, BazaarText.CUSTOM_AMOUNT));
                 case BazaarText.CREATE_SELL_OFFER -> {
@@ -195,6 +203,9 @@ class BazaarExecutorTest {
         public void sendCommand(String command) {
             if (command.equals("bz")) {
                 open("Bazaar ➜ Farming", slot(50, BazaarText.MANAGE_ORDERS));
+            } else if (command.equals("bz " + NAME) && searchFirst) {
+                // As Hypixel does for many names: search results first, the product one click away.
+                open("Bazaar ➜ \"" + NAME + "\"", slot(10, "Enchanted Diamond Block"), slot(11, NAME));
             } else if (command.equals("bz " + NAME)) {
                 open("Mining ➜ " + NAME, slot(10, BazaarText.CREATE_BUY_ORDER), slot(11, BazaarText.CREATE_SELL_OFFER), slot(12, BazaarText.SELL_INSTANTLY), slot(13, NAME));
             } else {
@@ -412,6 +423,18 @@ class BazaarExecutorTest {
         assertEquals("done", r.outcome(), r.reason());
         assertEquals(7_500L, r.placed());
         assertEquals(2_500L, r.claimed());
+        assertEquals(List.of(new FakeGame.Order("BUY", 100.5, 7_500, 0, 0)), game.orders);
+    }
+
+    @Test
+    void reprice_reaches_the_product_through_search_results_after_cancelling() {
+        // The cancel clicks several times first; the search result must still be clicked afterwards.
+        game.searchFirst = true;
+        x.setMode(Mode.AUTO);
+        game.orders.add(new FakeGame.Order("BUY", 100.1, 10_000, 2_500, 0));
+        var c = new Exec.Command(1, "reprice", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, 100.5, 10_000L, 0L, 100.5 * 10_000, 0);
+        Exec.Result r = run(c);
+        assertEquals("done", r.outcome(), r.reason());
         assertEquals(List.of(new FakeGame.Order("BUY", 100.5, 7_500, 0, 0)), game.orders);
     }
 

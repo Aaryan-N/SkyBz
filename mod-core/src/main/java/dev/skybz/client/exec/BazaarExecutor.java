@@ -348,6 +348,8 @@ public final class BazaarExecutor {
         String actedOn;
         long actedAt;
         int clicks;
+        /** Clicks in the current step only (a re-bid has already clicked several times before it opens the product). */
+        int stepClicks;
         /** An irreversible click has been made: failures from here on are "unknown". */
         boolean uncertain;
         boolean cancelledOld;
@@ -432,6 +434,7 @@ public final class BazaarExecutor {
             }
             if (port.clickSlot(m, s.index())) {
                 clicks++;
+                stepClicks++;
                 acted(m, now);
                 return true;
             }
@@ -477,6 +480,8 @@ public final class BazaarExecutor {
             command("bz " + name);
             steps.add((j, m, now) -> {
                 j.waiting = "the " + name + " page";
+                // Search results, a click and the page itself, each read like a player: more than one menu's time.
+                j.timeout = Math.max(j.timeout, 3 * guards.get().stepMs());
                 if (m == null || !m.ready() || m.sign()) {
                     return false;
                 }
@@ -484,7 +489,7 @@ public final class BazaarExecutor {
                     return true;
                 }
                 Slot s = named(m, name);
-                if (s != null && j.clicks < 3) {
+                if (s != null && j.stepClicks < 3) {
                     j.click(m, s, now);
                 }
                 return false;
@@ -721,7 +726,7 @@ public final class BazaarExecutor {
                     }
                     throw new Fail("the order is gone from Manage Orders", false);
                 }
-                if (j.clicks > 6) {
+                if (j.stepClicks > 6) {
                     throw new Fail("the order's options never opened", false);
                 }
                 j.click(m, s, now);
@@ -789,11 +794,12 @@ public final class BazaarExecutor {
                 if (f != null && f[0] < f[1]) {
                     throw new Fail("the buy order is not completely filled (" + f[0] + "/" + f[1] + "), so it can't be flipped", false);
                 }
-                if (j.clicks > 4) {
+                if (j.stepClicks > 4) {
                     throw new Fail("the order's options never opened", false);
                 }
                 if (port.rightClickSlot(m, s.index())) {
                     j.clicks++;
+                    j.stepClicks++;
                     j.acted(m, now);
                 }
                 return false;
@@ -993,6 +999,7 @@ public final class BazaarExecutor {
                     }
                     at++;
                     stepStart = now;
+                    stepClicks = 0;
                     waiting = "";
                     timeout = nextTimeout > 0 ? nextTimeout : guards.get().stepMs();
                     nextTimeout = 0;
