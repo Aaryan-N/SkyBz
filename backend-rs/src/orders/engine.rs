@@ -5,7 +5,7 @@
 //! Without a database everything still works in memory, but nothing survives a restart, the kill switch included.
 
 use super::config::{Control, RiskConfig, RunMode};
-use super::live::{Command, ExecResult, Heartbeat, LiveExchange, LiveState};
+use super::live::{Command, ExecResult, Heartbeat, LiveExchange, LiveState, Observation};
 use super::manager::Manager;
 use super::model::{Action, Flip, Notice, OrderState, Side};
 use super::paper::PaperExchange;
@@ -546,6 +546,33 @@ impl Orders {
         // Follow-ups (claim after a fill, list after a claim) are queued at once rather than at the next update.
         self.step(&mut e).await;
         Ok(())
+    }
+
+    /// A Bazaar message the game showed that no command caused (a fill notice, or something done by hand): applied
+    /// to the order it belongs to at once.
+    pub async fn executor_observe(&self, ob: Observation) {
+        let mut e = self.inner.lock().await;
+        // Paper flips are not in the game: what happens there is not about them.
+        if e.manager.control.dry_run {
+            return;
+        }
+        let now = now_ms();
+        tracing::info!(target: "EXECUTOR", "seen in game: {} {:?} {}x {}", ob.kind, ob.side, ob.amount.unwrap_or(0), ob.name.as_deref().unwrap_or(""));
+        let open: Vec<Flip> = e.manager.open_flips().cloned().collect();
+        let refs: Vec<&Flip> = open.iter().collect();
+        let mut notes = Vec::new();
+        let events = e.live.observe(&ob, &refs, &mut notes);
+        let applied = !events.is_empty();
+        for ev in events {
+            e.manager.on_event(ev, now);
+        }
+        for (kind, msg) in notes {
+            tracing::warn!(target: "EXECUTOR", "{}", msg);
+            e.manager.notify(now, kind, None, None, msg);
+        }
+        if applied {
+            self.step(&mut e).await;
+        }
     }
 
     pub async fn audit_log(&self, limit: i64) -> Result<Vec<Value>, String> {
