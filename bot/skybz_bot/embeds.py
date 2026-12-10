@@ -244,6 +244,11 @@ NOTICE_STYLE = {
     "control": ("🎛️", AMBER),
     "rejected": ("⚠️", AMBER),
     "error": ("❗", RED),
+    "action": ("⚙️", SLATE),
+    "info": ("👁️", SLATE),
+    "warning": ("⚠️", AMBER),
+    "staff": ("🚨", RED),
+    "rest": ("💤", SLATE),
 }
 
 

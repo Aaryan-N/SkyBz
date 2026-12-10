@@ -53,6 +53,9 @@ class FeedTest(unittest.TestCase):
         self.assertEqual(logic.notice_event("stopLoss"), "stoploss")
         self.assertEqual(logic.notice_event("filled"), "fills")
         self.assertEqual(logic.notice_event("something new"), "alerts")
+        self.assertEqual(logic.notice_event("action"), "actions")
+        self.assertEqual(logic.notice_event("staff"), "staff")
+        self.assertEqual(logic.notice_event("rest"), "staff")
 
     def test_big_flips_are_posted_once_an_hour(self):
         flips = [

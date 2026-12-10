@@ -36,6 +36,10 @@ NOTICE_EVENTS = {
     "stopLoss": "stoploss",
     "control": "control",
     "rejected": "alerts",
+    "action": "actions",
+    "info": "actions",
+    "staff": "staff",
+    "rest": "staff",
     "error": "alerts",
 }
 

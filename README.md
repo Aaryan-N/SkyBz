@@ -257,7 +257,7 @@ Without a token or owner id the bot prints why and exits.
 | `/blacklist add\|remove\|list\|clear` | Products never traded |
 | `/whitelist add\|remove\|list\|clear` | When not empty, the only products traded |
 | `/feed channel <#channel>` · `/feed off` | Where this server's feed goes |
-| `/feed events` | Pick events: openings, fills, sales, stop-losses, big flips, control changes, health, alerts, digest |
+| `/feed events` | Pick events: openings, fills, every executor action (placed, re-bid, cancelled, claimed), staff checks and rest breaks (on by default, also in DMs), sales, stop-losses, big flips, control changes, health, alerts, digest |
 | `/feed dm on\|off` | Alerts to your DMs too (`/feed events` in DMs picks which) |
 | `/feed threshold <coins/h>` · `/feed digest <hour>` | Big-flip threshold; daily digest hour (UTC) |
 | `/audit [count]` | Who changed what, from where, including refused attempts |
