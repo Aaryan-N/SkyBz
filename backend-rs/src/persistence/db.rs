@@ -9,8 +9,10 @@ use tokio_postgres::NoTls;
 
 /// Migrations, applied by version with Flyway's bookkeeping (`flyway_schema_history`), so Flyway itself could take
 /// over the same database. Never edit an applied script: add a new version.
-const MIGRATIONS: [(&str, &str, &str, &str); 1] =
-    [("1", "initial schema", "V1__initial_schema.sql", include_str!("../../resources/db/migration/V1__initial_schema.sql"))];
+const MIGRATIONS: [(&str, &str, &str, &str); 2] = [
+    ("1", "initial schema", "V1__initial_schema.sql", include_str!("../../resources/db/migration/V1__initial_schema.sql")),
+    ("2", "bazaar history", "V2__bazaar_history.sql", include_str!("../../resources/db/migration/V2__bazaar_history.sql")),
+];
 
 /// Flyway's checksum: CRC32 over the script's lines without their line terminators (BOM stripped).
 pub fn flyway_checksum(script: &str) -> i32 {
@@ -228,7 +230,7 @@ mod tests {
     #[test]
     fn migration_checksums_are_pinned() {
         let sums: Vec<i32> = MIGRATIONS.iter().map(|m| flyway_checksum(m.3)).collect();
-        assert_eq!(sums, vec![259385532]);
+        assert_eq!(sums, vec![259385532, 295924826]);
     }
 
     #[test]

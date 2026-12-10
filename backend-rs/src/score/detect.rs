@@ -24,6 +24,11 @@ pub struct DetectConfig {
     pub overhang_days: f64,
     /// One side's flow this many times the other's is a one-way market.
     pub imbalance: f64,
+    /// A spread wider than this (fraction) is risky whatever its history: buyers and sellers are far apart, and
+    /// the trades behind the volume probably did not happen at these prices.
+    pub wide_spread_from: f64,
+    /// ... and reaches its maximum risk at this width.
+    pub wide_spread_full: f64,
 }
 
 impl Default for DetectConfig {
@@ -37,6 +42,8 @@ impl Default for DetectConfig {
             gap: 0.2,
             overhang_days: 7.0,
             imbalance: 8.0,
+            wide_spread_from: 0.3,
+            wide_spread_full: 1.5,
         }
     }
 }
@@ -78,7 +85,9 @@ fn amount(n: i64) -> String {
     }
 }
 
-pub fn detect(p: &Product, h: &HistoryStats, c: &DetectConfig) -> Vec<Flag> {
+/// `traded_spread` is the spread between the prices we would actually use (after skipping bait levels), when known;
+/// the wide-spread check takes the wider of it and the top-of-book spread.
+pub fn detect(p: &Product, h: &HistoryStats, c: &DetectConfig, traded_spread: Option<f64>) -> Vec<Flag> {
     let mut out = Vec::new();
     let sells_h = p.insta_sells_per_hour();
     let buys_h = p.insta_buys_per_hour();
@@ -91,6 +100,21 @@ pub fn detect(p: &Product, h: &HistoryStats, c: &DetectConfig) -> Vec<Flag> {
                 kind: "spreadBlowup",
                 risk: ((ratio - c.spread_ratio) / (2.0 * c.spread_ratio)).clamp(0.2, 1.0),
                 reason: format!("spread {} vs {} usual", pct(now), pct(usual)),
+            });
+        }
+    }
+
+    // Wide spread, history or not (on a fresh start there is no median to compare with).
+    let widest = match (p.spread_pct(), traded_spread) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (a, b) => a.or(b),
+    };
+    if let Some(now) = widest {
+        if now > c.wide_spread_from {
+            out.push(Flag {
+                kind: "wideSpread",
+                risk: ((now - c.wide_spread_from) / (c.wide_spread_full - c.wide_spread_from)).clamp(0.1, 0.8),
+                reason: format!("spread {} is unusually wide: these prices may not hold", pct(now)),
             });
         }
     }
@@ -204,14 +228,14 @@ mod tests {
 
     #[test]
     fn healthy_book_raises_nothing() {
-        assert!(detect(&healthy(), &stats(), &DetectConfig::default()).is_empty());
+        assert!(detect(&healthy(), &stats(), &DetectConfig::default(), None).is_empty());
     }
 
     #[test]
     fn spread_blowup_is_flagged_with_its_reason() {
         let mut p = healthy();
         p.asks[0].price = 112.0; // 12% vs 2% usual
-        let f = detect(&p, &stats(), &DetectConfig::default());
+        let f = detect(&p, &stats(), &DetectConfig::default(), None);
         let b = f.iter().find(|f| f.kind == "spreadBlowup").unwrap();
         assert_eq!(b.reason, "spread 12.0% vs 2.0% usual");
         assert!(b.risk >= 0.2);
@@ -221,7 +245,7 @@ mod tests {
     fn price_spike_uses_the_worse_median() {
         let p = healthy(); // mid 101
         let s = HistoryStats { median_mid_7d: Some(60.0), ..stats() };
-        let f = detect(&p, &s, &DetectConfig::default());
+        let f = detect(&p, &s, &DetectConfig::default(), None);
         let spike = f.iter().find(|f| f.kind == "priceSpike").unwrap();
         assert_eq!(spike.reason, "price +68% vs 7-day median");
         assert_eq!(spike.risk, 1.0);
@@ -233,17 +257,30 @@ mod tests {
         p.bids[1] = lvl(99.9, 10 * 24 * 2, 1); // two days of instant-sells in one order
         p.bids.insert(0, lvl(130.0, 1, 1)); // bait 30% above
         p.bid_volume = 10 * 24 * 10; // ten days of instant-sells waiting
-        let kinds: Vec<&str> = detect(&p, &stats(), &DetectConfig::default()).iter().map(|f| f.kind).collect();
+        let kinds: Vec<&str> = detect(&p, &stats(), &DetectConfig::default(), None).iter().map(|f| f.kind).collect();
         assert!(kinds.contains(&"wall"), "{kinds:?}");
         assert!(kinds.contains(&"bookGap"), "{kinds:?}");
         assert!(kinds.contains(&"fakeDemand"), "{kinds:?}");
     }
 
     #[test]
+    fn wide_spread_is_risky_without_history() {
+        let mut p = healthy();
+        p.asks[0].price = 250.0; // 150% spread
+        let f = detect(&p, &HistoryStats::default(), &DetectConfig::default(), None);
+        let w = f.iter().find(|f| f.kind == "wideSpread").unwrap();
+        assert_eq!(w.risk, 0.8);
+        assert_eq!(w.reason, "spread 150.0% is unusually wide: these prices may not hold");
+        // A narrow top of book over a wide real spread (bait at the top) still counts.
+        let f = detect(&healthy(), &stats(), &DetectConfig::default(), Some(1.2));
+        assert!(f.iter().any(|f| f.kind == "wideSpread"));
+    }
+
+    #[test]
     fn one_way_market() {
         let mut p = healthy();
         p.insta_sells_week = 100;
-        let f = detect(&p, &stats(), &DetectConfig::default());
+        let f = detect(&p, &stats(), &DetectConfig::default(), None);
         assert!(f.iter().any(|f| f.kind == "oneWay" && f.reason.starts_with("instant-sells")));
     }
 

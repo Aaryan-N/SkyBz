@@ -162,8 +162,8 @@ pub fn score(p: &Product, h: &HistoryStats, c: &ScoreConfig) -> Option<Opportuni
 
     let buy_rate = sells_h * bid_share;
     let sell_rate = buys_h * ask_share;
+    let by_budget = (c.per_item_budget / buy_at).floor();
     let (quantity, buy_hours, sell_hours) = if buy_rate > 0.0 && sell_rate > 0.0 {
-        let by_budget = (c.per_item_budget / buy_at).floor();
         let queue_hours = bid_queue_ahead as f64 / buy_rate + ask_queue_ahead as f64 / sell_rate;
         let by_time = ((c.target_cycle_hours - queue_hours) / (1.0 / buy_rate + 1.0 / sell_rate)).floor();
         let q = by_budget.min(by_time).min(MAX_ORDER_ITEMS).max(1.0);
@@ -177,7 +177,7 @@ pub fn score(p: &Product, h: &HistoryStats, c: &ScoreConfig) -> Option<Opportuni
     let profit_per_hour = if cycle_hours.is_finite() && cycle_hours > 0.0 { profit_per_cycle / cycle_hours } else { 0.0 };
     let profit_per_coin_hour = if capital > 0.0 { profit_per_hour / capital } else { 0.0 };
 
-    let flags = detect(p, h, &c.detect);
+    let flags = detect(p, h, &c.detect, Some((sell_at - buy_at) / buy_at));
     let risk = combined_risk(&flags);
     let history = 0.3 + 0.7 * (h.coverage_hours / 24.0).clamp(0.0, 1.0);
     let depth = if p.bids.len() >= 3 && p.asks.len() >= 3 { 1.0 } else { 0.7 };
@@ -194,6 +194,9 @@ pub fn score(p: &Product, h: &HistoryStats, c: &ScoreConfig) -> Option<Opportuni
     let coin_flow = (sells_h * best_bid).min(buys_h * best_ask);
     if coin_flow < c.min_coin_flow_per_hour {
         rejected.push(format!("only {:.0} coins/h traded on the slower side", coin_flow));
+    }
+    if by_budget < 1.0 {
+        rejected.push(format!("one item costs {:.0}, above the per-item budget of {:.0}", buy_at, c.per_item_budget));
     }
     if risk > c.max_risk {
         rejected.push(format!("manipulation risk {:.0}% is above {:.0}%", risk * 100.0, c.max_risk * 100.0));
@@ -312,6 +315,14 @@ mod tests {
     fn budget_limits_quantity() {
         let c = ScoreConfig { per_item_budget: 10_011.0, ..cfg() };
         assert_eq!(score(&product(), &quiet_history(), &c).unwrap().quantity, 100);
+    }
+
+    #[test]
+    fn items_above_the_budget_are_rejected() {
+        let c = ScoreConfig { per_item_budget: 50.0, ..cfg() };
+        let o = score(&product(), &quiet_history(), &c).unwrap();
+        assert!(!o.eligible);
+        assert!(o.rejected.iter().any(|r| r.contains("per-item budget")), "{:?}", o.rejected);
     }
 
     #[test]

@@ -2,9 +2,7 @@
 //! User-Agent, a max body size, and per-host cool-downs after 429/503 responses.
 
 use crate::util::now_ms;
-use parking_lot::Mutex;
 use reqwest::header::HeaderMap;
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{Duration, Instant};
 
@@ -163,81 +161,5 @@ impl HttpStream {
     /// The response with the body received so far, latency counted to now.
     pub fn into_result(self) -> HttpResult {
         HttpResult { latency_ms: self.start.elapsed().as_millis() as i64, ..self.result }
-    }
-}
-
-/// Client-side limiter enforcing several concurrent windows (e.g. 30 requests / 10 s AND 100 / minute).
-pub struct SlidingWindowLimiter {
-    windows_ms: Vec<i64>,
-    limits: Vec<usize>,
-    max_window: i64,
-    history: Mutex<VecDeque<i64>>,
-}
-
-impl SlidingWindowLimiter {
-    pub fn new(windows_ms: &[i64], limits: &[usize]) -> SlidingWindowLimiter {
-        assert_eq!(windows_ms.len(), limits.len(), "windows/limits mismatch");
-        SlidingWindowLimiter {
-            windows_ms: windows_ms.to_vec(),
-            limits: limits.to_vec(),
-            max_window: windows_ms.iter().copied().max().unwrap_or(0),
-            history: Mutex::new(VecDeque::new()),
-        }
-    }
-
-    pub fn try_acquire(&self) -> bool {
-        self.try_acquire_at(now_ms())
-    }
-
-    pub fn try_acquire_at(&self, now: i64) -> bool {
-        let mut h = self.history.lock();
-        while let Some(&t) = h.front() {
-            if now - t >= self.max_window {
-                h.pop_front();
-            } else {
-                break;
-            }
-        }
-        for i in 0..self.windows_ms.len() {
-            let cutoff = now - self.windows_ms[i];
-            let count = h.iter().rev().take_while(|t| **t > cutoff).count();
-            if count >= self.limits[i] {
-                return false;
-            }
-        }
-        h.push_back(now);
-        true
-    }
-
-    /// Permits granted in the last `window_ms`.
-    pub fn used_in(&self, window_ms: i64) -> usize {
-        let cutoff = now_ms() - window_ms;
-        self.history.lock().iter().filter(|t| **t > cutoff).count()
-    }
-
-    /// Milliseconds until a permit is likely available (approximate).
-    pub fn millis_until_permit(&self) -> i64 {
-        let now = now_ms();
-        let h = self.history.lock();
-        let mut wait = 0;
-        for i in 0..self.windows_ms.len() {
-            let cutoff = now - self.windows_ms[i];
-            let mut count = 0;
-            let mut oldest = None;
-            for &t in h.iter() {
-                if t > cutoff {
-                    count += 1;
-                    if oldest.is_none() {
-                        oldest = Some(t);
-                    }
-                }
-            }
-            if count >= self.limits[i] {
-                if let Some(o) = oldest {
-                    wait = wait.max(o + self.windows_ms[i] - now);
-                }
-            }
-        }
-        wait
     }
 }

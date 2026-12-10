@@ -48,7 +48,33 @@ async fn main() {
         None
     };
 
-    let state = Arc::new(api::AppState::new(cfg.admin_token.clone(), db, util::now_ms()));
+    let score_cfg = score::ScoreConfig { flipper: market::tax::BazaarFlipper::from_level(cfg.bazaar_flipper_level), ..score::ScoreConfig::default() };
+    let market = Arc::new(market::state::MarketState::new(score_cfg));
+    let mut state = api::AppState::new(cfg.admin_token.clone(), db.clone(), market.clone(), util::now_ms());
+
+    // History: restore what Postgres has, then write every snapshot behind the market engine.
+    // The writer runs whenever a database is configured, so history resumes on its own if Postgres comes up later.
+    let points_tx = match db.as_ref() {
+        Some(d) => {
+            if d.available() {
+                match persistence::market_repo::restore(d, &market, util::now_ms()).await {
+                    Ok(n) => tracing::info!(target: "DATABASE", "Restored {} history points", n),
+                    Err(e) => tracing::warn!(target: "DATABASE", "History restore failed: {}", crate::log::sanitize(&e)),
+                }
+            }
+            let (tx, rx) = tokio::sync::mpsc::channel(64);
+            tokio::spawn(persistence::market_repo::run_writer(d.clone(), rx, state.writer.clone()));
+            tokio::spawn(persistence::market_repo::run_retention(d.clone(), cfg.history_minute_days, cfg.history_hour_days));
+            Some(tx)
+        }
+        None => None,
+    };
+
+    let poller = Arc::new(provider::bazaar::BazaarPoller::new(&cfg.hypixel_base_url, market.clone(), points_tx));
+    state.poller = Some(poller.clone());
+    tokio::spawn(poller.run());
+
+    let state = Arc::new(state);
     let app = api::router(state.clone());
     let addr = format!("{}:{}", cfg.bind_host, cfg.port);
     let listener = match tokio::net::TcpListener::bind(&addr).await {

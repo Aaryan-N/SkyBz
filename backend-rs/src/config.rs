@@ -18,8 +18,12 @@ pub struct AppConfig {
     pub hypixel_base_url: String,
     /// Optional: only for reading your own profile (purse) while the game is closed. Market data needs no key.
     pub hypixel_api_key: String,
-    /// Fallback poll interval when the Bazaar's refresh period has not been learned yet.
-    pub bazaar_poll_interval_ms: i64,
+    /// Bazaar Flipper level (0, 1 or 2): tax rate and order slots. Becomes a runtime setting with the order manager.
+    pub bazaar_flipper_level: i64,
+    /// Days of minute history to keep in Postgres.
+    pub history_minute_days: i64,
+    /// Days of hourly history to keep in Postgres.
+    pub history_hour_days: i64,
 }
 
 fn str_(env: Env, k: &str, def: &str) -> String {
@@ -63,7 +67,9 @@ impl AppConfig {
             admin_token: str_(env, "ADMIN_TOKEN", ""),
             hypixel_base_url: strip_slash(str_(env, "HYPIXEL_BASE_URL", "https://api.hypixel.net")),
             hypixel_api_key: str_(env, "HYPIXEL_API_KEY", ""),
-            bazaar_poll_interval_ms: int_(env, "BAZAAR_POLL_INTERVAL_MS", 20_000).clamp(2_000, 120_000),
+            bazaar_flipper_level: int_(env, "BAZAAR_FLIPPER_LEVEL", 0).clamp(0, 2),
+            history_minute_days: int_(env, "HISTORY_MINUTE_DAYS", 3).clamp(1, 60),
+            history_hour_days: int_(env, "HISTORY_HOUR_DAYS", 365).clamp(7, 3650),
         }
     }
 
@@ -126,7 +132,7 @@ mod tests {
     #[test]
     fn urls_are_redacted_and_numbers_fall_back() {
         assert_eq!(redact_url("postgresql://u:p@host/db"), "postgresql://***@host/db");
-        assert_eq!(cfg(&[("BAZAAR_POLL_INTERVAL_MS", "soon")]).bazaar_poll_interval_ms, 20_000);
-        assert_eq!(cfg(&[("BAZAAR_POLL_INTERVAL_MS", "10")]).bazaar_poll_interval_ms, 2_000);
+        assert_eq!(cfg(&[("BAZAAR_FLIPPER_LEVEL", "soon")]).bazaar_flipper_level, 0);
+        assert_eq!(cfg(&[("BAZAAR_FLIPPER_LEVEL", "9")]).bazaar_flipper_level, 2);
     }
 }
