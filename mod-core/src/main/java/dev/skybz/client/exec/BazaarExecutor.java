@@ -284,6 +284,8 @@ public final class BazaarExecutor {
         /** An irreversible click has been made: failures from here on are "unknown". */
         boolean uncertain;
         boolean cancelledOld;
+        boolean confirmedFlip;
+        boolean signWritten;
         boolean gone;
         boolean assistLeft;
         long assistLeftAt;
@@ -325,6 +327,7 @@ public final class BazaarExecutor {
                     place(c.buy(), orZero(c.newPrice()), -1);
                 }
                 case "cancel" -> cancel();
+                case "flip" -> flip();
                 case "claim" -> claim();
                 case "instaSell" -> instaSell();
                 case "sync" -> syncOrders();
@@ -678,6 +681,108 @@ public final class BazaarExecutor {
             });
         }
 
+        /**
+         * Flip Order: a completely filled buy order becomes a sell offer at {@code newPrice} without claiming. Manage
+         * Orders → right-click the order (a left click would claim it) → Order options → Flip Order → price on the
+         * sign. Assist stops at Order options and asks the player to click Flip Order and enter the price.
+         */
+        private void flip() {
+            manageOrders();
+            readOrder();
+            steps.add((j, m, now) -> {
+                j.waiting = "the order's options";
+                if (m == null) {
+                    throw new Fail("the menu closed", false);
+                }
+                if (m.titleHas(BazaarText.TITLE_ORDER_OPTIONS)) {
+                    return true;
+                }
+                if (!m.titleHas(BazaarText.TITLE_ORDERS) || (j.clicks > 0 && now - j.actedAt < 1_200)) {
+                    return false;
+                }
+                Slot s = j.findOrder(m);
+                if (s == null) {
+                    throw new Fail("the buy order for " + name + " is gone from Manage Orders", false);
+                }
+                long[] f = BazaarText.filled(s.lore());
+                if (f != null && f[0] < f[1]) {
+                    throw new Fail("the buy order is not completely filled (" + f[0] + "/" + f[1] + "), so it can't be flipped", false);
+                }
+                if (j.clicks > 4) {
+                    throw new Fail("the order's options never opened", false);
+                }
+                if (port.rightClickSlot(m, s.index())) {
+                    j.clicks++;
+                    j.acted(m, now);
+                }
+                return false;
+            });
+            double price = orZero(c.newPrice());
+            steps.add((j, m, now) -> {
+                j.waiting = "the " + BazaarText.FLIP_ORDER + " button";
+                if (m == null || !m.titleHas(BazaarText.TITLE_ORDER_OPTIONS)) {
+                    return false;
+                }
+                Slot s = null;
+                for (Slot x : m.slots()) {
+                    if (!x.inventory() && x.name().contains(BazaarText.FLIP_ORDER)) {
+                        s = x;
+                    }
+                }
+                if (s == null) {
+                    if (now - j.stepStart > 2_000) {
+                        throw new Fail("no Flip Order button: Hypixel won't flip this order", false);
+                    }
+                    return false;
+                }
+                for (String l : s.lore()) {
+                    if (l.toLowerCase(Locale.ROOT).contains("can't be flipped")) {
+                        throw new Fail("Hypixel: " + l.trim(), false);
+                    }
+                }
+                j.chat.clear();
+                if (mode == Mode.AUTO) {
+                    return j.click(m, s, now);
+                }
+                say.accept("Click Flip Order and enter " + BazaarText.priceText(price) + " to list " + name);
+                assistPings.incrementAndGet();
+                j.nextTimeout = guards.get().assistMs();
+                return true;
+            });
+            // Until Hypixel says "Order Flipped!": AUTO writes the price on the sign; a confirm screen, if one comes,
+            // is checked like any other.
+            steps.add((j, m, now) -> {
+                j.waiting = j.signWritten || mode != Mode.AUTO ? "Hypixel's 'Order Flipped!' message" : "the price sign";
+                for (String l : j.chat) {
+                    if (BazaarText.refusal(l)) {
+                        throw new Fail("Hypixel said: " + l, j.uncertain);
+                    }
+                    if (BazaarText.flipped(l)) {
+                        j.uncertain = false;
+                        j.placed = orZero(c.amount());
+                        return true;
+                    }
+                }
+                j.chat.clear();
+                if (m != null && m.titleHas(BazaarText.TITLE_CONFIRM_SELL) && !j.confirmedFlip) {
+                    j.confirmedFlip = j.confirm(m, now, false, price, orZero(c.amount()));
+                    j.timeout = Math.max(j.timeout, (now - j.stepStart) + j.nextTimeout);
+                    j.nextTimeout = 0;
+                    return false;
+                }
+                if (mode == Mode.AUTO && !j.signWritten && m != null && m.sign()) {
+                    if (!port.writeSign(BazaarText.priceText(price))) {
+                        throw new Fail("could not write on the sign", false);
+                    }
+                    j.signWritten = true;
+                    j.uncertain = true;
+                    j.acted(m, now);
+                    j.timeout = Math.max(j.timeout, (now - j.stepStart) + CHAT_MS);
+                }
+                return false;
+            });
+        }
+
         private void instaSell() {
             openProduct();
             steps.add((j, m, now) -> {
@@ -788,7 +893,8 @@ public final class BazaarExecutor {
                 }
                 // A menu we did not open (the player's inventory, a chest) or one from another feature: stop.
                 if (m != null && at > 0 && !m.sign() && !ours(m)) {
-                    throw new Fail("an unexpected menu opened: '" + m.title() + "'", uncertain);
+                    throw new Fail("an unexpected menu opened: '" + m.title() + "'" + (uncertain ? " (if it is Hypixel's warning about a price"
+                            + " far from the usual one, nothing was placed: close it, check Manage Orders and resume)" : ""), uncertain);
                 }
                 while (at < steps.size()) {
                     if (!steps.get(at).run(this, m, now)) {

@@ -87,6 +87,7 @@ class BazaarExecutorTest {
                     }
                 }
                 case BazaarText.MANAGE_ORDERS -> openOrders();
+                case BazaarText.FLIP_ORDER -> sign("flip");
                 case BazaarText.CANCEL_ORDER -> {
                     Order o = orders.remove(selected);
                     menu = null;
@@ -124,6 +125,20 @@ class BazaarExecutorTest {
 
         int selected = -1;
 
+        @Override
+        public boolean rightClickSlot(Menu expected, int index) {
+            if (menu == null || menu.containerId() != expected.containerId() || menu.revision() != expected.revision()) {
+                return false;
+            }
+            clicked.add("right:" + index);
+            selected = index;
+            Order o = orders.get(index);
+            boolean full = o.side().equals("BUY") && o.filled() == o.amount();
+            open("Order options", slot(11, BazaarText.CANCEL_ORDER),
+                    slot(15, BazaarText.FLIP_ORDER, full ? "Click to flip!" : "This order can't be flipped until it's filled."));
+            return true;
+        }
+
         private void openOrders() {
             List<Slot> slots = new ArrayList<>();
             for (int i = 0; i < orders.size(); i++) {
@@ -158,6 +173,13 @@ class BazaarExecutorTest {
                                     "Price per unit: " + String.format(Locale.ROOT, "%,.1f", shown) + " coins",
                                     (buy ? "Order amount: " : "Selling: ") + String.format(Locale.ROOT, "%,d", amount) + "x",
                                     "Total price: " + String.format(Locale.ROOT, "%,.0f", shown * amount) + " coins"));
+                }
+                case "flip" -> {
+                    Order o = orders.get(selected);
+                    long n = o.filled() - o.claimed();
+                    orders.set(selected, new Order("SELL", Double.parseDouble(text), n, 0, 0));
+                    menu = null;
+                    x.onChat("§6[Bazaar] §rOrder Flipped! " + n + "x " + NAME + " for 1,234.0 coins of total expected profit.");
                 }
                 default -> fail("unexpected sign");
             }
@@ -315,6 +337,58 @@ class BazaarExecutorTest {
         game.swallowSetup = true;
         Exec.Result r = run(cmd(1, "place", "buy", 100.1, 10_000));
         assertEquals("unknown", r.outcome());
+    }
+
+    static Exec.Command flipCmd(double sellAt) {
+        return new Exec.Command(1, "flip", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, sellAt, 1_000L, 0L, null, 0);
+    }
+
+    @Test
+    void flip_order_lists_a_filled_buy_order_without_claiming() {
+        x.setMode(Mode.AUTO);
+        game.orders.add(new FakeGame.Order("BUY", 100.1, 1_000, 1_000, 0));
+        Exec.Result r = run(flipCmd(119.9));
+        assertEquals("done", r.outcome(), r.reason());
+        assertEquals(1_000L, r.placed());
+        assertEquals(List.of(new FakeGame.Order("SELL", 119.9, 1_000, 0, 0)), game.orders);
+        assertEquals(0, game.inventory, "nothing claimed into the inventory");
+        assertTrue(game.clicked.contains("right:0"), "opened with a right click");
+        assertFalse(game.clicked.contains("BUY " + NAME), "never left-clicked (that would claim)");
+    }
+
+    @Test
+    void flip_order_refuses_a_part_filled_order() {
+        x.setMode(Mode.AUTO);
+        game.orders.add(new FakeGame.Order("BUY", 100.1, 1_000, 400, 0));
+        Exec.Result r = run(flipCmd(119.9));
+        assertEquals("rejected", r.outcome());
+        assertTrue(r.reason().contains("not completely filled"), r.reason());
+        assertEquals("BUY", game.orders.get(0).side());
+    }
+
+    @Test
+    void flip_order_in_assist_waits_for_the_player() {
+        x.setMode(Mode.ASSIST);
+        game.orders.add(new FakeGame.Order("BUY", 100.1, 1_000, 1_000, 0));
+        x.tick(now);
+        x.offer(flipCmd(119.9));
+        for (int i = 0; i < 200 && said.stream().noneMatch(z -> z.contains("Click Flip Order")); i++) {
+            now += 50;
+            x.tick(now);
+        }
+        assertTrue(said.stream().anyMatch(z -> z.contains("119.9")), String.valueOf(said));
+        assertFalse(game.clicked.contains(BazaarText.FLIP_ORDER));
+        // The player clicks Flip Order and types the price.
+        game.clickSlot(game.menu, 15);
+        game.writeSign("119.9");
+        Exec.Result r = null;
+        for (int i = 0; i < 200 && r == null; i++) {
+            now += 50;
+            x.tick(now);
+            r = x.results.poll();
+        }
+        assertNotNull(r);
+        assertEquals("done", r.outcome(), r.reason());
     }
 
     @Test

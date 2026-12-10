@@ -21,6 +21,8 @@ public final class BazaarText {
     public static final String CUSTOM_PRICE = "Custom Price";
     public static final String MANAGE_ORDERS = "Manage Orders";
     public static final String CANCEL_ORDER = "Cancel Order";
+    /** In a filled buy order's options: turns it into a sell offer without claiming. */
+    public static final String FLIP_ORDER = "Flip Order";
 
     // Menu titles (matched as "contains").
     public static final String TITLE_AMOUNT = "How many do you want";
@@ -43,6 +45,8 @@ public final class BazaarText {
     private static final Pattern CLAIM_ITEMS = Pattern.compile("(?i)^\\[Bazaar\\] Claimed " + NUM + "x (.+?) worth " + NUM + " coins");
     private static final Pattern CLAIM_COINS = Pattern.compile("(?i)^\\[Bazaar\\] Claimed " + NUM + " coins from selling " + NUM + "x (.+?) at");
     private static final Pattern CANCELLED = Pattern.compile("(?i)^\\[Bazaar\\] Cancelled!");
+    /** "[Bazaar] Order Flipped! 5x Coal for 13.0 coins of total expected profit." */
+    private static final Pattern FLIPPED = Pattern.compile("(?i)^\\[Bazaar\\] Order Flipped!");
     private static final Pattern SOLD = Pattern.compile("(?i)^\\[Bazaar\\] Sold " + NUM + "x (.+?) for " + NUM + " coins");
     private static final List<String> REFUSALS = List.of(
             "you need the cookie buff",
@@ -131,6 +135,10 @@ public final class BazaarText {
 
     public static boolean fillHint(String chat) {
         return FILL_HINT.matcher(chat).find();
+    }
+
+    public static boolean flipped(String chat) {
+        return FLIPPED.matcher(clean(chat)).find();
     }
 
     public static boolean cancelled(String chat) {

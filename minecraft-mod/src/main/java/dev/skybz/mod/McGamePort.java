@@ -88,6 +88,19 @@ final class McGamePort implements GamePort {
         return true;
     }
 
+    @Override
+    public boolean rightClickSlot(Menu expected, int index) {
+        if (!ready()) {
+            return false;
+        }
+        Menu now = menu();
+        if (now == null || now.sign() || now.containerId() < 0 || now.containerId() != expected.containerId() || now.revision() != expected.revision()) {
+            return false;
+        }
+        mc.gameMode.handleContainerInput(expected.containerId(), index, 1, ContainerInput.PICKUP, mc.player);
+        return true;
+    }
+
     private Field signField;
 
     @Override
