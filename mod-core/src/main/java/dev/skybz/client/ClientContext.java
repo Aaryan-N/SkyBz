@@ -34,6 +34,9 @@ public final class ClientContext {
     /** Lines for the player's chat, written from any thread and printed by the game thread. */
     public final ConcurrentLinkedQueue<String> chat = new ConcurrentLinkedQueue<>();
     private final List<Toast> toasts = new ArrayList<>();
+    /** The in-game executor; null until the game attaches one (and in tests that don't). */
+    public volatile dev.skybz.client.exec.BazaarExecutor executor;
+    public volatile dev.skybz.client.exec.ExecutorLink link;
 
     public ClientContext(Path configDir, Supplier<String> playerName) {
         this(configDir, playerName, null);
@@ -62,6 +65,25 @@ public final class ClientContext {
 
     public void shutdown() {
         client.stop();
+        if (link != null) {
+            link.stop();
+        }
+    }
+
+    public dev.skybz.client.exec.BazaarExecutor.Guards guards() {
+        return new dev.skybz.client.exec.BazaarExecutor.Guards(config.execMaxOrderCoins, config.execPurseReserve, config.execMaxCommandsPerHour);
+    }
+
+    /** Creates the executor (switched off) on top of the game's {@code port} and starts its link to the backend. */
+    public void attachExecutor(dev.skybz.client.exec.GamePort port, String version) {
+        var journal = new dev.skybz.client.exec.Journal(configDir);
+        executor = new dev.skybz.client.exec.BazaarExecutor(port, this::guards, chat::add, journal, new java.util.Random());
+        link = new dev.skybz.client.exec.ExecutorLink(client, executor, version);
+        link.start();
+    }
+
+    public dev.skybz.client.exec.Journal journal() {
+        return executor == null ? null : executor.journal();
     }
 
     /** Saves the settings; a failure is reported in chat rather than thrown at the game. */

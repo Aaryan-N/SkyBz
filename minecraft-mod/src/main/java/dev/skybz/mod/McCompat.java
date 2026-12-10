@@ -27,6 +27,35 @@ final class McCompat {
         return Minecraft.getInstance().gui.screen();
     }
 
+    /** The sidebar scoreboard's lines as shown (team prefix + name + suffix); order not guaranteed. */
+    static java.util.List<String> sidebarLines() {
+        var level = Minecraft.getInstance().level;
+        if (level == null) {
+            return java.util.List.of();
+        }
+        net.minecraft.world.scores.Scoreboard board = level.getScoreboard();
+        net.minecraft.world.scores.Objective objective = board.getDisplayObjective(net.minecraft.world.scores.DisplaySlot.SIDEBAR);
+        if (objective == null) {
+            return java.util.List.of();
+        }
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (net.minecraft.world.scores.PlayerScoreEntry e : board.listPlayerScores(objective)) {
+            net.minecraft.world.scores.PlayerTeam team = board.getPlayersTeam(e.owner());
+            out.add(net.minecraft.world.scores.PlayerTeam.formatNameForTeam(team, e.ownerName()).getString());
+        }
+        return out;
+    }
+
+    /** The sidebar's title ("SKYBLOCK" on Hypixel SkyBlock), or null. */
+    static String sidebarTitle() {
+        var level = Minecraft.getInstance().level;
+        if (level == null) {
+            return null;
+        }
+        var objective = level.getScoreboard().getDisplayObjective(net.minecraft.world.scores.DisplaySlot.SIDEBAR);
+        return objective == null ? null : objective.getDisplayName().getString();
+    }
+
     static String playerName() {
         var player = Minecraft.getInstance().player;
         return player == null ? Minecraft.getInstance().getUser().getName() : player.getName().getString();

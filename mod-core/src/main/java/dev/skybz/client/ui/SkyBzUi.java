@@ -18,6 +18,7 @@ public final class SkyBzUi {
         ORDERS("Orders"),
         FLIPS("Flips"),
         ACTIVITY("Activity"),
+        EXECUTOR("Executor"),
         SETTINGS("Settings");
 
         final String label;
@@ -32,6 +33,8 @@ public final class SkyBzUi {
     public Page page = Page.OVERVIEW;
     /** The kill switch confirmation is showing. */
     boolean confirmKill;
+    /** Asking before AUTO mode or going live. */
+    public String confirmExec;
     /** Result of the last command, shown in the footer. */
     volatile String message;
     volatile long messageAt;
@@ -50,13 +53,15 @@ public final class SkyBzUi {
             }
         }
         confirmKill = false;
+        confirmExec = null;
         settingsLoaded = false;
     }
 
     /** Escape closes the confirmation first; true when it was handled here. */
     public boolean handleEscape() {
-        if (confirmKill) {
+        if (confirmKill || confirmExec != null) {
             confirmKill = false;
+            confirmExec = null;
             return true;
         }
         return ui.closeDropdowns();
@@ -114,6 +119,13 @@ public final class SkyBzUi {
                     : t.textDim);
             right -= 4;
         }
+        var exec = ctx.executor;
+        if (exec != null && exec.mode() != dev.skybz.client.exec.BazaarExecutor.Mode.OFF) {
+            String e = "EXEC " + exec.mode();
+            right -= ui.badgeWidth(e);
+            ui.badge(right, head.y() + 5, e, exec.mode() == dev.skybz.client.exec.BazaarExecutor.Mode.AUTO ? t.negative : t.warning);
+            right -= 4;
+        }
         String conn = connLabel();
         right -= ui.badgeWidth(conn);
         ui.badge(right, head.y() + 5, conn, ctx.client.status == BackendClient.Status.ONLINE ? t.positive : t.negative);
@@ -164,6 +176,7 @@ public final class SkyBzUi {
             case ORDERS -> drawOrders(body, now);
             case FLIPS -> drawFlips(body);
             case ACTIVITY -> drawActivity(body, now);
+            case EXECUTOR -> drawExecutor(body, now);
             case SETTINGS -> drawSettings(body);
         }
     }
@@ -453,6 +466,149 @@ public final class SkyBzUi {
         }
         ui.endScroll("activity", r, list.size() * rowH);
     }
+
+    // --- executor -------------------------------------------------------------------------------------------------
+
+    private void drawExecutor(Rect r, long now) {
+        Theme t = ui.t;
+        var x = ctx.executor;
+        if (x == null) {
+            ui.text("The executor is not available here.", r.x(), r.y() + 4, t.textDim);
+            return;
+        }
+        var cfg = ctx.config;
+        var st = ctx.link == null ? null : ctx.link.status;
+        int y = r.y();
+        int labelW = 92;
+
+        // Mode.
+        ui.text("Executor", r.x(), y + 5, t.textDim);
+        int bx = r.x() + labelW;
+        for (var m : dev.skybz.client.exec.BazaarExecutor.Mode.values()) {
+            String label = m.name().charAt(0) + m.name().substring(1).toLowerCase(java.util.Locale.ROOT);
+            Ui.Style style = x.mode() == m ? (m == dev.skybz.client.exec.BazaarExecutor.Mode.AUTO ? Ui.Style.DANGER : Ui.Style.PRIMARY) : Ui.Style.SECONDARY;
+            if (ui.button("mode" + m, new Rect(bx, y, 54, 16), label, style) && x.mode() != m) {
+                if (m == dev.skybz.client.exec.BazaarExecutor.Mode.AUTO) {
+                    confirmExec = "auto";
+                } else {
+                    x.setMode(m);
+                    confirmExec = null;
+                    say("Executor " + m);
+                }
+            }
+            bx += 58;
+        }
+        ui.text(ui.fit(x.activity(), r.right() - bx - 4), bx + 4, y + 5, t.textFaint);
+        y += 20;
+        ui.text(ui.fit("Off: does nothing. Assist: opens and fills in the menus; you click every final confirm. Auto: clicks it too.",
+                r.w()), r.x(), y + 2, t.textFaint);
+        y += 14;
+
+        // What it sees.
+        y = row(r, y, "In SkyBlock", x.skyblock ? "yes" : "no", x.skyblock ? t.positive : t.negative);
+        y = row(r, y, "Cookie Buff", x.cookie == null ? "can't read the tab list" : x.cookie ? "active" : "not active",
+                Boolean.TRUE.equals(x.cookie) ? t.positive : Boolean.FALSE.equals(x.cookie) ? t.negative : t.textDim);
+        y = row(r, y, "Purse", x.purse == null ? "not shown in the sidebar" : Format.coins(x.purse), t.text);
+        String linkError = ctx.link == null ? null : ctx.link.lastError;
+        String backend = st == null ? "not reachable" + (linkError == null ? "" : ": " + linkError)
+                : Boolean.TRUE.equals(st.live()) ? "LIVE (" + (st.queued() == null ? 0 : st.queued()) + " queued)" : "paper: sends nothing to the executor";
+        y = row(r, y, "Backend", backend, st != null && Boolean.TRUE.equals(st.live()) ? t.negative : t.textDim);
+        if (st != null && st.fault() != null) {
+            ui.text("Fault", r.x(), y + 3, t.negative);
+            ui.textFit(st.fault(), r.x() + labelW, y + 3, r.w() - labelW - 74, t.negative);
+            if (ui.button("resume", new Rect(r.right() - 70, y, 70, 14), "Resume", Ui.Style.SECONDARY)) {
+                say("Clearing the fault...");
+                ctx.client.control("resumeExecutor", null, null).thenAccept(this::say);
+            }
+            y += 18;
+        }
+        y += 4;
+        ui.hline(r.x(), r.right(), y - 2, t.border);
+        y += 4;
+
+        // Your limits.
+        ui.text("Your limits (checked in game before every click; the backend can't raise them)", r.x(), y, t.textDim);
+        y += 14;
+        String max = ui.cycle("maxOrder", new Rect(r.x() + labelW, y, 100, 14), Format.coins(cfg.execMaxOrderCoins), coinChoices(MAX_ORDER, cfg.execMaxOrderCoins));
+        ui.text("Most per order", r.x(), y + 3, t.textDim);
+        y += 18;
+        String reserve = ui.cycle("reserve", new Rect(r.x() + labelW, y, 100, 14), Format.coins(cfg.execPurseReserve), coinChoices(RESERVE, cfg.execPurseReserve));
+        ui.text("Purse reserve", r.x(), y + 3, t.textDim);
+        y += 18;
+        // Only a choice the player made changes the limit (the label is rounded).
+        if (!max.equals(Format.coins(cfg.execMaxOrderCoins)) || !reserve.equals(Format.coins(cfg.execPurseReserve))) {
+            Double maxV = Format.parseCoins(max);
+            Double resV = Format.parseCoins(reserve);
+            if (maxV != null && !max.equals(Format.coins(cfg.execMaxOrderCoins))) {
+                cfg.execMaxOrderCoins = maxV;
+            }
+            if (resV != null && !reserve.equals(Format.coins(cfg.execPurseReserve))) {
+                cfg.execPurseReserve = resV;
+            }
+            ctx.save();
+        }
+        boolean rec = ui.toggle("record", new Rect(r.x() + labelW, y, 60, 14), x.journal().recording());
+        ui.text("Record menus", r.x(), y + 3, t.textDim);
+        ui.text("to config/skybz/menus.log, for checking Hypixel's wording", r.x() + labelW + 66, y + 3, t.textFaint);
+        if (rec != x.journal().recording()) {
+            x.journal().setRecording(rec);
+        }
+        y += 22;
+        ui.hline(r.x(), r.right(), y - 4, t.border);
+
+        // Live trading.
+        Api.Orders o = ctx.client.orders;
+        boolean live = o != null && !o.manager().control().dryRun();
+        ui.text("Trading", r.x(), y + 5, t.textDim);
+        if (ui.button("live", new Rect(r.x() + labelW, y, 100, 16), live ? "Back to paper" : "Go live...", live ? Ui.Style.SECONDARY : Ui.Style.DANGER)) {
+            if (live) {
+                say("Switching to paper...");
+                ctx.client.control("dryRun", null, true).thenAccept(this::say);
+            } else {
+                confirmExec = "live";
+            }
+        }
+        ui.textFit(live ? "Real coins. Stop the order manager and let open flips finish before switching back."
+                : "Needs: SkyBz stopped, no open flips, executor in Assist or Auto, in SkyBlock.", r.x() + labelW + 106, y + 5, r.w() - labelW - 110, t.textFaint);
+        y += 22;
+
+        if (confirmExec != null) {
+            Rect box = new Rect(r.x(), Math.min(y, r.bottom() - 50), r.w(), 46);
+            ui.panel(box, t.surfaceRaised, t.negative);
+            String what = confirmExec.equals("auto")
+                    ? "AUTO clicks the final confirm itself, with real coins. Hypixel counts this as macroing: ban or wipe risk."
+                    : "LIVE trading spends real coins, starting with the conservative live limits (10M budget, 3 orders).";
+            ui.textFit(what, box.x() + 8, box.y() + 7, box.w() - 16, t.text);
+            if (ui.button("confirmExec", new Rect(box.x() + 8, box.y() + 24, 130, 16), confirmExec.equals("auto") ? "Turn on AUTO" : "Switch to LIVE", Ui.Style.DANGER)) {
+                if (confirmExec.equals("auto")) {
+                    x.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.AUTO);
+                    say("Executor AUTO. F10 stops it.");
+                } else {
+                    say("Switching to live...");
+                    ctx.client.control("dryRun", "switched from Minecraft", false).thenAccept(this::say);
+                }
+                confirmExec = null;
+            }
+            if (ui.button("cancelExec", new Rect(box.x() + 144, box.y() + 24, 70, 16), "Cancel", Ui.Style.SECONDARY)) {
+                confirmExec = null;
+            }
+        }
+    }
+
+    private int row(Rect r, int y, String label, String value, int color) {
+        ui.text(label, r.x(), y + 3, ui.t.textDim);
+        ui.textFit(value, r.x() + 92, y + 3, r.w() - 96, color);
+        return y + 14;
+    }
+
+    private static List<String> coinChoices(List<Double> base, double current) {
+        java.util.TreeSet<Double> v = new java.util.TreeSet<>(base);
+        v.add(current);
+        return v.stream().map(Format::coins).toList();
+    }
+
+    static final List<Double> MAX_ORDER = List.of(1e6, 2e6, 5e6, 10e6, 25e6, 50e6);
+    static final List<Double> RESERVE = List.of(0.0, 1e6, 5e6, 10e6, 25e6);
 
     // --- settings -------------------------------------------------------------------------------------------------
 

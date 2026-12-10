@@ -190,8 +190,16 @@ public final class BackendClient {
 
     /** start, pause, stop, kill (with a reason), resetKill. Completes with a message for chat or a toast. */
     public CompletableFuture<String> control(String action, String reason) {
+        return control(action, reason, null);
+    }
+
+    /** With a value: dryRun true (paper) or false (live). */
+    public CompletableFuture<String> control(String action, String reason, Boolean value) {
         JsonObject body = new JsonObject();
         body.addProperty("action", action);
+        if (value != null) {
+            body.addProperty("value", value);
+        }
         if (reason != null && !reason.isBlank()) {
             body.addProperty("reason", reason);
         }
@@ -201,6 +209,12 @@ public final class BackendClient {
                 Api.Manager m = orders.manager();
                 orders = new Api.Orders(new Api.Manager(r.control(), m.open(), m.committed(), m.slots(), m.slotsUsed(), m.placedToday(),
                         m.risk()), orders.paper());
+            }
+            if ("dryRun".equals(action) && r.control() != null) {
+                return r.control().dryRun() ? "Back to paper trading" : "LIVE trading is on: press Start when ready";
+            }
+            if ("resumeExecutor".equals(action)) {
+                return "Executor fault cleared";
             }
             return r.control() == null ? "Done" : "SkyBz is now " + r.control().label();
         });
@@ -240,14 +254,19 @@ public final class BackendClient {
 
     // --- HTTP -----------------------------------------------------------------------------------------------------
 
-    static final class ApiException extends Exception {
+    public static final class ApiException extends Exception {
         private static final long serialVersionUID = 1L;
-        final int status;
+        public final int status;
 
         ApiException(int status, String message) {
             super(message);
             this.status = status;
         }
+    }
+
+    /** One request with the configured URL and token (the executor link uses this). */
+    public <T> T call(String method, String path, String body, Class<T> type) throws ApiException {
+        return send(method, path, body, type);
     }
 
     private <T> T get(String path, Class<T> type) throws ApiException {

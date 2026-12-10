@@ -1,0 +1,420 @@
+package dev.skybz.client.exec;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+import dev.skybz.client.exec.BazaarExecutor.Guards;
+import dev.skybz.client.exec.BazaarExecutor.Mode;
+import dev.skybz.client.exec.GamePort.Menu;
+import dev.skybz.client.exec.GamePort.Slot;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
+import org.junit.jupiter.api.Test;
+
+class BazaarExecutorTest {
+    static final String NAME = "Enchanted Diamond";
+
+    /** A small Bazaar: the menus the executor walks through, with the words in {@link BazaarText}. */
+    static final class FakeGame implements GamePort {
+        record Order(String side, double price, long amount, long filled, long claimed) {}
+
+        Menu menu;
+        int container = 1;
+        int revision;
+        String stage = "";
+        long typedAmount;
+        double typedPrice;
+        double purse = 50_000_000;
+        int inventory;
+        /** Shown on the confirm screen instead of the typed price (a screen that doesn't match). */
+        Double confirmPriceOverride;
+        boolean swallowSetup;
+        final List<Order> orders = new ArrayList<>();
+        final List<String> clicked = new ArrayList<>();
+        BazaarExecutor x;
+
+        private Slot slot(int i, String name, String... lore) {
+            return new Slot(i, name, List.of(lore), null, false, 1);
+        }
+
+        private void open(String title, Slot... slots) {
+            menu = new Menu(title, ++container, ++revision, List.of(slots), false);
+        }
+
+        private void sign(String stage) {
+            this.stage = stage;
+            menu = new Menu("", -1, ++revision, List.of(), true);
+        }
+
+        @Override
+        public boolean ready() {
+            return true;
+        }
+
+        @Override
+        public Menu menu() {
+            return menu;
+        }
+
+        @Override
+        public boolean clickSlot(Menu expected, int index) {
+            if (menu == null || menu.containerId() != expected.containerId() || menu.revision() != expected.revision()) {
+                return false;
+            }
+            Slot s = menu.slots().stream().filter(z -> z.index() == index).findFirst().orElseThrow();
+            clicked.add(s.name());
+            switch (s.name()) {
+                case BazaarText.CREATE_BUY_ORDER -> open("How many do you want?", slot(0, "Buy a stack!"), slot(1, BazaarText.CUSTOM_AMOUNT));
+                case BazaarText.CREATE_SELL_OFFER -> {
+                    stage = "sell";
+                    open("At what price are you selling?", slot(0, "Same as Best Offer"), slot(1, BazaarText.CUSTOM_PRICE));
+                }
+                case BazaarText.CUSTOM_AMOUNT -> sign("amount");
+                case BazaarText.CUSTOM_PRICE -> sign(stage.equals("sell") ? "sellPrice" : "price");
+                case "Buy Order", "Sell Offer" -> {
+                    boolean buy = s.name().equals("Buy Order");
+                    long amount = buy ? typedAmount : inventory;
+                    orders.add(new Order(buy ? "BUY" : "SELL", typedPrice, amount, 0, 0));
+                    if (buy) {
+                        purse -= typedPrice * amount;
+                    } else {
+                        inventory = 0;
+                    }
+                    menu = null;
+                    if (!swallowSetup) {
+                        x.onChat("§6[Bazaar] §r" + (buy ? "Buy Order" : "Sell Offer") + " Setup! " + amount + "x " + NAME + " for " + (long) (typedPrice * amount) + " coins.");
+                    }
+                }
+                case BazaarText.MANAGE_ORDERS -> openOrders();
+                case BazaarText.CANCEL_ORDER -> {
+                    Order o = orders.remove(selected);
+                    menu = null;
+                    if (o.side().equals("SELL")) {
+                        inventory += (int) (o.amount() - o.filled());
+                    }
+                    x.onChat("[Bazaar] Cancelled! Refunded stuff from cancelling " + (o.side().equals("BUY") ? "Buy Order" : "Sell Offer") + "!");
+                }
+                default -> {
+                    if (s.name().startsWith("BUY ") || s.name().startsWith("SELL ")) {
+                        int i = index;
+                        Order o = orders.get(i);
+                        long claimable = o.filled() - o.claimed();
+                        if (claimable > 0) {
+                            if (o.side().equals("BUY")) {
+                                x.onChat("[Bazaar] Claimed " + claimable + "x " + NAME + " worth " + (long) (claimable * o.price()) + " coins bought for " + o.price() + " each!");
+                                inventory += (int) claimable;
+                            } else {
+                                x.onChat("[Bazaar] Claimed " + (long) (claimable * o.price()) + " coins from selling " + claimable + "x " + NAME + " at " + o.price() + " each!");
+                            }
+                            orders.set(i, new Order(o.side(), o.price(), o.amount(), o.filled(), o.filled()));
+                            if (o.filled() == o.amount()) {
+                                orders.remove(i);
+                            }
+                            openOrders();
+                        } else {
+                            selected = i;
+                            open("Order options", slot(0, BazaarText.CANCEL_ORDER));
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+
+        int selected = -1;
+
+        private void openOrders() {
+            List<Slot> slots = new ArrayList<>();
+            for (int i = 0; i < orders.size(); i++) {
+                Order o = orders.get(i);
+                slots.add(slot(i, o.side() + " " + NAME,
+                        (o.side().equals("BUY") ? "Order amount: " : "Offer amount: ") + o.amount() + "x",
+                        "Filled: " + o.filled() + "/" + o.amount(),
+                        "Price per unit: " + String.format(Locale.ROOT, "%,.1f", o.price()) + " coins"));
+            }
+            menu = new Menu("Your Bazaar Orders", ++container, ++revision, slots, false);
+        }
+
+        @Override
+        public boolean writeSign(String text) {
+            if (menu == null || !menu.sign()) {
+                return false;
+            }
+            switch (stage) {
+                case "amount" -> {
+                    typedAmount = Long.parseLong(text);
+                    stage = "buy";
+                    open("How much do you want to pay?", slot(0, "Same as Top Order"), slot(1, BazaarText.CUSTOM_PRICE));
+                }
+                case "price", "sellPrice" -> {
+                    typedPrice = Double.parseDouble(text);
+                    boolean buy = stage.equals("price");
+                    long amount = buy ? typedAmount : inventory;
+                    double shown = confirmPriceOverride != null ? confirmPriceOverride : typedPrice;
+                    open(buy ? "Confirm Buy Order" : "Confirm Sell Offer",
+                            slot(13, buy ? "Buy Order" : "Sell Offer",
+                                    NAME,
+                                    "Price per unit: " + String.format(Locale.ROOT, "%,.1f", shown) + " coins",
+                                    (buy ? "Order amount: " : "Selling: ") + String.format(Locale.ROOT, "%,d", amount) + "x",
+                                    "Total price: " + String.format(Locale.ROOT, "%,.0f", shown * amount) + " coins"));
+                }
+                default -> fail("unexpected sign");
+            }
+            return true;
+        }
+
+        @Override
+        public void closeMenu() {
+            menu = null;
+        }
+
+        @Override
+        public void sendCommand(String command) {
+            if (command.equals("bz")) {
+                open("Bazaar ➜ Farming", slot(50, BazaarText.MANAGE_ORDERS));
+            } else if (command.equals("bz " + NAME)) {
+                open("Mining ➜ " + NAME, slot(10, BazaarText.CREATE_BUY_ORDER), slot(11, BazaarText.CREATE_SELL_OFFER), slot(12, BazaarText.SELL_INSTANTLY), slot(13, NAME));
+            } else {
+                fail("unexpected command " + command);
+            }
+        }
+
+        @Override
+        public Double purse() {
+            return purse;
+        }
+
+        @Override
+        public Boolean boosterCookie() {
+            return true;
+        }
+
+        @Override
+        public boolean onSkyBlock() {
+            return true;
+        }
+
+        @Override
+        public int inventoryCount(String productId, String name) {
+            return inventory;
+        }
+
+        @Override
+        public String playerName() {
+            return "Tester";
+        }
+    }
+
+    FakeGame game = new FakeGame();
+    List<String> said = new ArrayList<>();
+    Guards guards = new Guards(5_000_000, 1_000_000, 400);
+    BazaarExecutor x = new BazaarExecutor(game, () -> guards, said::add, Journal.none(), new Random(1));
+    long now = 1_000;
+
+    {
+        game.x = x;
+    }
+
+    static Exec.Command cmd(long seq, String kind, String side, double price, long amount) {
+        return new Exec.Command(seq, kind, "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, side, price, null, amount, 0L, "buy".equals(side) ? price * amount : null, 0);
+    }
+
+    /** Ticks until the executor answers (or 2 minutes of game time pass). */
+    Exec.Result run(Exec.Command c) {
+        x.tick(now);
+        x.offer(c);
+        for (int i = 0; i < 2_400; i++) {
+            now += 50;
+            x.tick(now);
+            Exec.Result r = x.results.poll();
+            if (r != null) {
+                return r;
+            }
+        }
+        throw new AssertionError("no answer; doing " + x.activity());
+    }
+
+    @Test
+    void places_a_buy_order_in_auto() {
+        x.setMode(Mode.AUTO);
+        Exec.Result r = run(cmd(1, "place", "buy", 100.1, 10_000));
+        assertEquals("done", r.outcome(), r.reason());
+        assertEquals(10_000L, r.placed());
+        assertEquals(List.of(new FakeGame.Order("BUY", 100.1, 10_000, 0, 0)), game.orders);
+        assertNull(game.menu, "menus are closed afterwards");
+        assertTrue(game.clicked.contains("Buy Order"));
+    }
+
+    @Test
+    void assist_leaves_the_final_click_to_the_player() {
+        x.setMode(Mode.ASSIST);
+        x.tick(now);
+        x.offer(cmd(1, "place", "buy", 100.1, 10_000));
+        for (int i = 0; i < 200 && said.stream().noneMatch(z -> z.contains("click to confirm")); i++) {
+            now += 50;
+            x.tick(now);
+        }
+        assertNotNull(game.menu);
+        assertFalse(game.clicked.contains("Buy Order"));
+        assertTrue(said.stream().anyMatch(s -> s.contains("click to confirm")));
+        // The player clicks Confirm.
+        game.clickSlot(game.menu, 13);
+        Exec.Result r = null;
+        for (int i = 0; i < 100 && r == null; i++) {
+            now += 50;
+            x.tick(now);
+            r = x.results.poll();
+        }
+        assertNotNull(r);
+        assertEquals("done", r.outcome());
+    }
+
+    @Test
+    void assist_closing_without_confirming_is_unknown_not_rejected() {
+        x.setMode(Mode.ASSIST);
+        x.tick(now);
+        x.offer(cmd(1, "place", "buy", 100.1, 10_000));
+        for (int i = 0; i < 200 && said.stream().noneMatch(z -> z.contains("click to confirm")); i++) {
+            now += 50;
+            x.tick(now);
+        }
+        game.closeMenu();
+        Exec.Result r = run(cmd(1, "place", "buy", 100.1, 10_000));
+        assertEquals("unknown", r.outcome());
+    }
+
+    @Test
+    void own_limits_refuse_before_touching_the_game() {
+        x.setMode(Mode.AUTO);
+        Exec.Result r = run(cmd(1, "place", "buy", 1000, 10_000));
+        assertEquals("rejected", r.outcome());
+        assertTrue(r.reason().contains("above your limit"), r.reason());
+        game.purse = 1_500_000;
+        r = run(cmd(2, "place", "buy", 100, 10_000));
+        assertEquals("rejected", r.outcome());
+        assertTrue(r.reason().contains("reserve"), r.reason());
+        assertTrue(game.clicked.isEmpty());
+        assertTrue(game.orders.isEmpty());
+    }
+
+    @Test
+    void a_confirm_screen_that_does_not_match_is_never_clicked() {
+        x.setMode(Mode.AUTO);
+        game.confirmPriceOverride = 120.0;
+        Exec.Result r = run(cmd(1, "place", "buy", 100.1, 10_000));
+        assertEquals("rejected", r.outcome());
+        assertTrue(r.reason().contains("120.0"), r.reason());
+        assertTrue(game.orders.isEmpty());
+        assertNull(game.menu);
+    }
+
+    @Test
+    void no_setup_message_after_the_click_is_unknown() {
+        x.setMode(Mode.AUTO);
+        game.swallowSetup = true;
+        Exec.Result r = run(cmd(1, "place", "buy", 100.1, 10_000));
+        assertEquals("unknown", r.outcome());
+    }
+
+    @Test
+    void cancel_claims_first_then_cancels() {
+        x.setMode(Mode.AUTO);
+        game.orders.add(new FakeGame.Order("BUY", 100.1, 10_000, 3_000, 0));
+        Exec.Result r = run(cmd(1, "cancel", "buy", 100.1, 10_000));
+        assertEquals("done", r.outcome(), r.reason());
+        assertEquals(3_000L, r.filled());
+        assertEquals(3_000L, r.claimed());
+        assertTrue(game.orders.isEmpty());
+        assertEquals(3_000, game.inventory);
+    }
+
+    @Test
+    void reprice_cancels_and_places_what_is_left() {
+        x.setMode(Mode.AUTO);
+        game.orders.add(new FakeGame.Order("BUY", 100.1, 10_000, 2_500, 0));
+        var c = new Exec.Command(1, "reprice", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, 100.5, 10_000L, 0L, 100.5 * 10_000, 0);
+        Exec.Result r = run(c);
+        assertEquals("done", r.outcome(), r.reason());
+        assertEquals(7_500L, r.placed());
+        assertEquals(2_500L, r.claimed());
+        assertEquals(List.of(new FakeGame.Order("BUY", 100.5, 7_500, 0, 0)), game.orders);
+    }
+
+    @Test
+    void sell_offer_needs_exactly_the_items_in_the_inventory() {
+        x.setMode(Mode.AUTO);
+        game.inventory = 1_200;
+        Exec.Result r = run(cmd(1, "place", "sell", 119.9, 1_000));
+        assertEquals("rejected", r.outcome());
+        assertTrue(r.reason().contains("1200"), r.reason());
+        game.inventory = 1_000;
+        r = run(cmd(2, "place", "sell", 119.9, 1_000));
+        assertEquals("done", r.outcome(), r.reason());
+        assertEquals(List.of(new FakeGame.Order("SELL", 119.9, 1_000, 0, 0)), game.orders);
+    }
+
+    @Test
+    void sync_reads_manage_orders() {
+        x.setMode(Mode.AUTO);
+        game.orders.add(new FakeGame.Order("BUY", 1234.5, 64, 32, 0));
+        game.orders.add(new FakeGame.Order("SELL", 99.9, 160, 0, 0));
+        Exec.Result r = run(new Exec.Command(1, "sync", null, null, null, null, null, null, null, null, null, null, 0));
+        assertEquals("done", r.outcome(), r.reason());
+        assertEquals(List.of(new Exec.SyncOrder("buy", NAME, 1234.5, 64, 32), new Exec.SyncOrder("sell", NAME, 99.9, 160, 0)), r.sync().orders());
+    }
+
+    @Test
+    void an_unexpected_menu_or_switching_off_stops_the_command() {
+        x.setMode(Mode.AUTO);
+        x.tick(now);
+        x.offer(cmd(1, "place", "buy", 100.1, 10_000));
+        for (int i = 0; i < 20; i++) {
+            now += 50;
+            x.tick(now);
+        }
+        game.menu = new Menu("Crafting", 99, 1, List.of(), false);
+        Exec.Result r = null;
+        for (int i = 0; i < 100 && r == null; i++) {
+            now += 50;
+            x.tick(now);
+            r = x.results.poll();
+        }
+        assertNotNull(r);
+        assertEquals("rejected", r.outcome());
+        assertTrue(r.reason().contains("unexpected menu"), r.reason());
+
+        x.offer(cmd(2, "place", "buy", 100.1, 10_000));
+        now += 50;
+        x.tick(now);
+        x.setMode(Mode.OFF);
+        now += 50;
+        x.tick(now);
+        r = x.results.poll();
+        assertEquals("rejected", r.outcome());
+        assertTrue(game.orders.isEmpty());
+    }
+
+    @Test
+    void a_command_sent_again_is_answered_again_not_redone() {
+        x.setMode(Mode.AUTO);
+        Exec.Result first = run(cmd(1, "place", "buy", 100.1, 10_000));
+        Exec.Result again = run(cmd(1, "place", "buy", 100.1, 10_000));
+        assertEquals(first, again);
+        assertEquals(1, game.orders.size());
+    }
+
+    @Test
+    void text_parsers() {
+        assertEquals(1234.5, BazaarText.pricePerUnit(List.of("Price per unit: 1,234.5 coins")));
+        assertArrayEquals(new long[] {32, 64}, BazaarText.filled(List.of("Filled: 32/64 (50%)")));
+        assertEquals(64L, BazaarText.amount(List.of("Order amount: 64x")));
+        assertTrue(BazaarText.fillHint("[Bazaar] Your Buy Order for 64x Wheat was filled!"));
+        assertEquals(64, BazaarText.claimedItems("[Bazaar] Claimed 64x Wheat worth 1,000 coins bought for 15.6 each!", "Wheat"));
+        assertEquals(64, BazaarText.claimedSold("[Bazaar] Claimed 1,000 coins from selling 64x Wheat at 15.6 each!", "wheat"));
+        assertArrayEquals(new double[] {64, 1000}, BazaarText.sold("[Bazaar] Sold 64x Wheat for 1,000 coins!", "Wheat"));
+        assertTrue(BazaarText.refusal("You need the Cookie Buff to use this feature outside the Hub!"));
+        assertFalse(BazaarText.refusal("[Bazaar] Buy Order Setup! 64x Wheat for 1,000 coins."));
+        assertEquals("100.0", BazaarText.priceText(100));
+    }
+}

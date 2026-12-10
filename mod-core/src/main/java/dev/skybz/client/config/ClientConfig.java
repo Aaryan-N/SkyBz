@@ -31,6 +31,15 @@ public final class ClientConfig {
     public float uiScale = 1.0f;
     public String theme = "Midnight";
 
+    // The in-game executor's own limits. The backend cannot change these: they are checked in the game before
+    // anything is clicked, whatever the backend asks for.
+    /** Most coins one buy order may cost. */
+    public double execMaxOrderCoins = 5_000_000;
+    /** Never place a buy order that would leave less than this in the purse. */
+    public double execPurseReserve = 1_000_000;
+    /** Most commands (each a few clicks) carried out per hour. */
+    public int execMaxCommandsPerHour = 400;
+
     /** Not saved in config.json. */
     public transient String token = "";
 
@@ -48,6 +57,9 @@ public final class ClientConfig {
         hudRows = Math.max(0, Math.min(10, hudRows));
         uiScale = Float.isFinite(uiScale) ? Math.max(0.5f, Math.min(2f, uiScale)) : 1f;
         theme = theme == null ? "Midnight" : theme;
+        execMaxOrderCoins = Double.isFinite(execMaxOrderCoins) ? Math.max(0, Math.min(1_000_000_000, execMaxOrderCoins)) : 5_000_000;
+        execPurseReserve = Double.isFinite(execPurseReserve) ? Math.max(0, execPurseReserve) : 1_000_000;
+        execMaxCommandsPerHour = Math.max(1, Math.min(2_000, execMaxCommandsPerHour));
         token = token == null ? "" : token.trim();
         return this;
     }

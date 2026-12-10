@@ -16,6 +16,9 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenKeyboardEvents;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.fabricmc.loader.api.FabricLoader;
@@ -28,8 +31,9 @@ import org.slf4j.LoggerFactory;
 /**
  * Fabric entry point: registration glue only; behaviour lives in mod-core.
  *
- * <p>This version only shows the backend's state and sends its commands (start, pause, stop, kill) to the backend
- * over HTTP. It sends nothing to the Minecraft server and never clicks in menus.
+ * <p>Shows the backend's state and sends its commands (start, pause, stop, kill) over HTTP. The in-game executor
+ * (live trading) is off at every start; switched on with {@code /skybz exec assist|auto confirm}, it carries out the
+ * backend's orders in the Bazaar menus. The stop key (F10 by default, also inside menus) switches it off at once.
  */
 public final class SkyBzMod implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("SkyBz");
@@ -52,10 +56,34 @@ public final class SkyBzMod implements ClientModInitializer {
                 new KeyMapping("key.skybz.open", InputConstants.Type.KEYBOARD, InputConstants.KEY_RCONTROL, CATEGORY));
         KeyMapping overlay = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.skybz.overlay", InputConstants.Type.KEYBOARD, InputConstants.UNKNOWN.getValue(), CATEGORY));
+        KeyMapping stop = KeyMappingHelper.registerKeyMapping(
+                new KeyMapping("key.skybz.exec_stop", InputConstants.Type.KEYBOARD, InputConstants.KEY_F10, CATEGORY));
+
+        ctx.attachExecutor(new McGamePort(), BuildInfo.VERSION);
+        // Key mappings don't fire while a menu is open, and the executor works in menus: catch the stop key there too.
+        ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> ScreenKeyboardEvents.beforeKeyPress(screen).register((s, event) -> {
+            if (stop.matches(event)) {
+                stopExecutor();
+            }
+        }));
+        ClientReceiveMessageEvents.GAME.register((message, actionBar) -> {
+            if (!actionBar && ctx.executor != null) {
+                ctx.executor.onChat(message.getString());
+            }
+        });
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             long now = System.currentTimeMillis();
             ctx.tick(now);
+            while (stop.consumeClick()) {
+                stopExecutor();
+            }
+            try {
+                ctx.executor.tick(now);
+            } catch (RuntimeException e) {
+                LOG.error("Executor failed; switching it off", e);
+                ctx.executor.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.OFF);
+            }
             while (open.consumeClick()) {
                 openScreen(null);
             }
@@ -100,7 +128,7 @@ public final class SkyBzMod implements ClientModInitializer {
             for (String sub : List.of("help", "status", "start", "pause", "stop", "resetkill")) {
                 root.then(ClientCommands.literal(sub).executes(c -> run(c, commands, sub, null)));
             }
-            for (String sub : List.of("kill", "token", "url", "hud")) {
+            for (String sub : List.of("kill", "token", "url", "hud", "exec")) {
                 root.then(ClientCommands.literal(sub)
                         .executes(c -> run(c, commands, sub, null))
                         .then(ClientCommands.argument("value", StringArgumentType.greedyString())
@@ -125,6 +153,13 @@ public final class SkyBzMod implements ClientModInitializer {
             c.getSource().sendFeedback(McCompat.chatMessage(line));
         }
         return 1;
+    }
+
+    private void stopExecutor() {
+        if (ctx.executor != null && ctx.executor.mode() != dev.skybz.client.exec.BazaarExecutor.Mode.OFF) {
+            ctx.executor.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.OFF);
+            ctx.chat.add("Executor OFF (stop key).");
+        }
     }
 
     private void openScreen(String page) {

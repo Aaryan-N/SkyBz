@@ -11,6 +11,31 @@ public final class Format {
         return Coins.format(v);
     }
 
+    /** "5m", "500k", "1.5b", "2,000,000" → coins; null when it is not an amount. */
+    public static Double parseCoins(String s) {
+        if (s == null) {
+            return null;
+        }
+        String t = s.trim().toLowerCase(java.util.Locale.ROOT).replace(",", "");
+        double mult = 1;
+        if (t.endsWith("k")) {
+            mult = 1e3;
+        } else if (t.endsWith("m")) {
+            mult = 1e6;
+        } else if (t.endsWith("b")) {
+            mult = 1e9;
+        }
+        if (mult > 1) {
+            t = t.substring(0, t.length() - 1);
+        }
+        try {
+            double v = Double.parseDouble(t) * mult;
+            return Double.isFinite(v) ? v : null;
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
     public static String signed(double v) {
         return Coins.signed(v);
     }

@@ -1,0 +1,63 @@
+package dev.skybz.client.exec;
+
+import java.util.List;
+
+/** The executor's messages to and from the backend ({@code /api/v1/executor/...}). */
+public final class Exec {
+    private Exec() {}
+
+    /** One thing to do in the Bazaar. Amounts are those of the order as the game shows it. */
+    public record Command(
+            long seq,
+            String kind,
+            String flipId,
+            String orderId,
+            String productId,
+            String name,
+            String side,
+            Double price,
+            Double newPrice,
+            Long amount,
+            Long gameFilled,
+            Double maxCoins,
+            long issuedAt) {
+        public boolean buy() {
+            return "buy".equals(side);
+        }
+    }
+
+    public record Next(Command command) {}
+
+    public record SyncOrder(String side, String name, double price, long amount, long filled) {}
+
+    public record Sync(List<SyncOrder> orders, Double purse) {}
+
+    /**
+     * What happened. Outcome: done; rejected (nothing changed in game); cancelled (reprice: the old order is gone, the
+     * new one was not placed); unknown (the executor cannot tell, so the backend stops until someone checks).
+     */
+    public record Result(
+            long seq,
+            String outcome,
+            String reason,
+            Long filled,
+            Long claimed,
+            Long sold,
+            Double coins,
+            Long placed,
+            Sync sync) {}
+
+    public record Heartbeat(
+            String mode,
+            Double purse,
+            String player,
+            boolean skyblock,
+            Boolean cookie,
+            String version,
+            long fillHints,
+            boolean busy,
+            String message) {}
+
+    /** The backend's answer to a heartbeat. */
+    public record Status(Boolean live, String mode, Boolean killed, String fault, Integer queued) {}
+}

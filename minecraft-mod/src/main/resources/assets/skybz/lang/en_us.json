@@ -2,5 +2,6 @@
   "skybz.screen.title": "SkyBz",
   "key.category.skybz.skybz": "SkyBz",
   "key.skybz.open": "Open SkyBz",
-  "key.skybz.overlay": "Toggle SkyBz overlay"
+  "key.skybz.overlay": "Toggle SkyBz overlay",
+  "key.skybz.exec_stop": "Stop the executor"
 }
