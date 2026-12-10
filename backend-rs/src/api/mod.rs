@@ -266,7 +266,8 @@ async fn notices(State(s): State<Arc<AppState>>, Query(q): Query<SinceQuery>) ->
     match orders_of(&s) {
         Ok(o) => {
             let (list, last) = o.notices_since(q.since.unwrap_or(0)).await;
-            Json(serde_json::json!({"notices": list, "last": last})).into_response()
+            // `boot` changes when the backend restarts (notice numbers start again from 1).
+            Json(serde_json::json!({"notices": list, "last": last, "boot": s.started_at})).into_response()
         }
         Err(r) => r,
     }

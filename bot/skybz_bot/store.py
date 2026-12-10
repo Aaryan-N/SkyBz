@@ -7,23 +7,28 @@ import os
 import tempfile
 
 EVENTS = {
-    "fills": "Orders filled",
-    "sold": "Sales with profit",
-    "outbid": "Outbid / undercut (batched)",
-    "flips": "Big flips spotted (batched)",
+    "opened": "New flips opened",
+    "fills": "Buy orders filled",
+    "sold": "Flips sold, with profit",
     "stoploss": "Stop-losses",
+    "flips": "Big flips spotted (batched)",
     "control": "Commands and config changes",
-    "health": "Backend and game health",
-    "alerts": "Low purse, daily limit, errors",
+    "health": "Backend health (down, recovered, stale market)",
+    "alerts": "Rejected orders and errors",
     "digest": "Daily profit digest",
 }
 
+# Quiet by default: openings and spotted flips are chatty, so they are opt-in.
+DEFAULT_EVENTS = ["fills", "sold", "stoploss", "control", "health", "alerts", "digest"]
+
 GUILD_DEFAULTS = {
     "feed_channel": None,
-    "events": list(EVENTS),
-    "min_flip_profit_per_hour": 1_000_000,
+    "events": DEFAULT_EVENTS,
+    "min_flip_profit_per_hour": 5_000_000,
     "digest_hour": 0,
 }
+
+DM_DEFAULTS = {"enabled": False, "events": ["stoploss", "control", "health", "alerts"]}
 
 
 class Store:
@@ -39,7 +44,8 @@ class Store:
         self.data.setdefault("guilds", {})
         self.data.setdefault("cursor", {"boot": None, "seq": 0})
         self.data.setdefault("digests", {})
-        
+        self.data.setdefault("dm", dict(DM_DEFAULTS))
+
     def guild(self, guild_id: int) -> dict:
         g = self.data["guilds"].get(str(guild_id))
         out = dict(GUILD_DEFAULTS)
@@ -56,6 +62,17 @@ class Store:
             g.update(changes)
             self._write()
         return self.guild(guild_id)
+
+    def dm(self) -> dict:
+        out = dict(DM_DEFAULTS)
+        out.update(self.data.get("dm") or {})
+        return out
+
+    async def update_dm(self, **changes):
+        async with self.lock:
+            self.data.setdefault("dm", {}).update(changes)
+            self._write()
+        return self.dm()
 
     async def save(self):
         async with self.lock:

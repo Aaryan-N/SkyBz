@@ -14,6 +14,8 @@ backend-rs/      Rust backend: Bazaar polling, history, scoring, order manager, 
 shared/          Java: protocol, models, Bazaar tax maths
 mod-core/        Java: the in-game client without Minecraft (state, executor, UI), tested headless
 minecraft-mod/   Fabric 26.3 adapter: overlay, Bazaar executor, keys, commands
+bot/             Python Discord bot: remote control, alerts, profit
+docs/            SCORING.md (how flips are scored), ORDERS.md (the order manager)
 ```
 
 ## Development
@@ -29,6 +31,54 @@ cd backend-rs && cargo fmt && cargo test       # Rust formatting and tests
 
 Windows: Rust needs the Visual Studio C++ Build Tools (`winget install Microsoft.VisualStudio.2022.BuildTools`
 with the C++ workload).
+
+## Discord bot
+
+The bot is SkyBz's remote control. It answers **only you** (`BOT_OWNER_ID`) and anyone on `BOT_ALLOWED_USER_IDS`;
+everyone else is refused and logged. Every change goes through the backend, which writes it to the audit log with
+your Discord name. Replies are only visible to you.
+
+### Setup
+
+1. Create an application at <https://discord.com/developers/applications>, add a bot, and copy its token.
+2. Invite it with the `bot` and `applications.commands` scopes and the Send Messages and Embed Links permissions.
+3. In `.env`: `DISCORD_TOKEN`, `BOT_OWNER_ID` (your user id: Discord settings → Advanced → Developer Mode, then
+   right-click your name → Copy User ID), optionally `BOT_ALLOWED_USER_IDS` and `BOT_NAME`. The bot shares the
+   backend's `ADMIN_TOKEN`.
+4. Run it next to the backend:
+
+```bash
+cd bot
+python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # .venv/bin/pip on Linux/macOS
+set -a; . ../.env; set +a; .venv/Scripts/python -m skybz_bot
+```
+
+Without a token or owner id the bot prints why and exits.
+
+### Commands
+
+| Command | What it does |
+|---|---|
+| `/status` | Mode, slots, equity, profit today, market age, with Start / Pause / Stop / **Kill** / Refresh buttons |
+| `/start` · `/pause` · `/stop` | Trade; open nothing new but keep selling; touch nothing |
+| `/kill [reason]` | **Kill switch** (asks to confirm): cancel every order and block trading until reset |
+| `/resetkill` | Turn the kill switch off (asks to confirm); stays stopped until `/start` |
+| `/dryrun paper\|live` | Paper trading, or live (asks to confirm; refused until the in-game executor exists) |
+| `/flips [count]` | Best flips right now: prices, margin, profit/hour, cycle, risk flags |
+| `/product <id>` | Order book, history, the flip's full breakdown and warnings (autocompletes) |
+| `/orders` | Open flips and their orders |
+| `/cancel <flip>` | Stop buying on one flip; what it bought is still sold (autocompletes) |
+| `/history [count]` | Finished flips with profit |
+| `/profit` | Profit for 24 h, 7 d, 30 d and all time, daily and equity sparklines |
+| `/config show` · `/config set <setting> <value>` | Risk settings; raising the budget, caps or order count asks to confirm |
+| `/blacklist add\|remove\|list\|clear` | Products never traded |
+| `/whitelist add\|remove\|list\|clear` | When not empty, the only products traded |
+| `/feed channel <#channel>` · `/feed off` | Where this server's feed goes |
+| `/feed events` | Pick events: openings, fills, sales, stop-losses, big flips, control changes, health, alerts, digest |
+| `/feed dm on\|off` | Alerts to your DMs too (`/feed events` in DMs picks which) |
+| `/feed threshold <coins/h>` · `/feed digest <hour>` | Big-flip threshold; daily digest hour (UTC) |
+| `/audit [count]` | Who changed what, from where, including refused attempts |
+| `/diagnostic` | Backend version, uptime, database, market poller timings and errors |
 
 ## Staying safe
 

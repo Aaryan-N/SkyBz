@@ -16,7 +16,7 @@ def operator_header(by):
     if not by:
         return None
     clean = "".join(c for c in by if c.isprintable() and ord(c) < 128)[:60].strip()
-    return {"X-Operator": clean} if clean else None
+    return {"X-Operator": clean, "X-Source": "discord"} if clean else None
 
 
 class Backend:
@@ -62,3 +62,51 @@ class Backend:
 
     async def health(self):
         return await self.call("GET", "/health", timeout=8)
+
+    # --- market ---------------------------------------------------------------------------------------------------
+
+    async def market_status(self):
+        return await self.call("GET", "/api/v1/market/status", timeout=10)
+
+    async def flips(self, limit=10, all_=False):
+        params = {"limit": str(limit)}
+        if all_:
+            params["all"] = "true"
+        return await self.call("GET", "/api/v1/flips", params=params, timeout=10)
+
+    async def product(self, product_id):
+        return await self.call("GET", f"/api/v1/products/{product_id}", timeout=10)
+
+    # --- orders ---------------------------------------------------------------------------------------------------
+
+    async def orders(self):
+        return await self.call("GET", "/api/v1/orders", timeout=10)
+
+    async def history(self, limit=15):
+        return await self.call("GET", "/api/v1/orders/history", params={"limit": str(limit)}, timeout=10)
+
+    async def control(self, action, value=None, reason=None, by=None):
+        body = {"action": action}
+        if value is not None:
+            body["value"] = value
+        if reason:
+            body["reason"] = reason
+        return await self.call("POST", "/api/v1/control", body=body, by=by, timeout=15)
+
+    async def cancel_flip(self, flip_id, by=None):
+        return await self.call("POST", f"/api/v1/flips/{flip_id}/cancel", by=by, timeout=15)
+
+    async def risk(self):
+        return await self.call("GET", "/api/v1/config/risk", timeout=10)
+
+    async def set_risk(self, cfg, by=None):
+        return await self.call("PUT", "/api/v1/config/risk", body=cfg, by=by, timeout=15)
+
+    async def profit(self):
+        return await self.call("GET", "/api/v1/profit", timeout=15)
+
+    async def notices(self, since):
+        return await self.call("GET", "/api/v1/notices", params={"since": str(since)}, timeout=10)
+
+    async def audit(self, limit=15):
+        return await self.call("GET", "/api/v1/audit", params={"limit": str(limit)}, timeout=10)
