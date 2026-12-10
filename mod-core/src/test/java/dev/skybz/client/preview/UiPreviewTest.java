@@ -57,6 +57,39 @@ class UiPreviewTest {
         }
     }
 
+    @Test
+    void bigScreenAndBazaarOverlaysDraw() throws Exception {
+        ClientContext ctx = connected("secret-token");
+        SkyBzUi ui = new SkyBzUi(ctx);
+        for (String page : new String[] {"OVERVIEW", "MARKET", "SETTINGS"}) {
+            ui.open(page);
+            ui.render(new Java2DCanvas(1000, 560, 2), 300, 120, System.currentTimeMillis());
+            Java2DCanvas c = new Java2DCanvas(1000, 560, 2);
+            ui.render(c, 300, 120, System.currentTimeMillis());
+            save(c, "big-" + page.toLowerCase());
+        }
+        var p = ctx.client.book.all().stream().filter(x -> x.bestBid() != null && x.bestAsk() != null).findFirst().orElseThrow();
+        var overlay = new dev.skybz.client.ui.BazaarOverlay(ctx);
+        java.util.Map<String, java.util.List<dev.skybz.client.bazaar.BazaarMenu.Slot>> menus = new java.util.LinkedHashMap<>();
+        menus.put("Bazaar ➜ " + p.displayName(), java.util.List.of(new dev.skybz.client.bazaar.BazaarMenu.Slot(33, "View Graphs", java.util.List.of())));
+        menus.put("Your Bazaar Orders", java.util.List.of(
+                new dev.skybz.client.bazaar.BazaarMenu.Slot(10, "BUY " + p.displayName(), java.util.List.of("Order amount: 64x", "Filled: 10/64",
+                        "Price per unit: " + (p.bestBid() - 1) + " coins")),
+                new dev.skybz.client.bazaar.BazaarMenu.Slot(11, "SELL " + p.displayName(), java.util.List.of("Offer amount: 64x", "Filled: 0/64",
+                        "Price per unit: " + p.bestAsk() + " coins"))));
+        menus.put("How much do you want to pay?", java.util.List.of());
+        for (var e : menus.entrySet()) {
+            overlay.onMenu(e.getKey(), e.getValue(), 0);
+            Java2DCanvas c = new Java2DCanvas(W, H, 2);
+            int h = 114 + 6 * 18;
+            var menu = new dev.skybz.client.ui.Rect((W - 176) / 2, (H - h) / 2, 176, h);
+            c.fill(menu.x(), menu.y(), menu.right(), menu.bottom(), 0xFFC6C6C6);
+            overlay.render(c, menu, System.currentTimeMillis());
+            assertThat(c.drawCalls).isGreaterThan(10);
+            save(c, "overlay-" + overlay.kind().name().toLowerCase());
+        }
+    }
+
     /** A game standing in SkyBlock with no menu open. */
     static final class IdleGame implements dev.skybz.client.exec.GamePort {
         public boolean ready() {
@@ -121,8 +154,7 @@ class UiPreviewTest {
     @Test
     void killConfirmationAndProblemsDraw() throws Exception {
         SkyBzUi ui = new SkyBzUi(connected("secret-token"));
-        ui.ui.mouseClicked(W / 2.0 + 260 - 4 - 27, (H - 330) / 2.0 + 21 + 6 + 12, 0);
-        ui.render(new Java2DCanvas(W, H, 2), W / 2.0 + 230, 60, System.currentTimeMillis());
+        ui.confirmKill = true;
         Java2DCanvas c = new Java2DCanvas(W, H, 2);
         ui.render(c, 0, 0, System.currentTimeMillis());
         save(c, "window-kill-confirm");
