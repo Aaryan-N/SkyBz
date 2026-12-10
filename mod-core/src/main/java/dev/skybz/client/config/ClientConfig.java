@@ -72,10 +72,35 @@ public final class ClientConfig {
     /** Never place a buy order that would leave less than this in the purse. */
     public double execPurseReserve = 1_000_000;
     /** Most commands (each a few clicks) carried out per hour. */
-    public int execMaxCommandsPerHour = 400;
-    /** Pause between clicks, in milliseconds (a random time between the two). */
-    public int execClickDelayMin = 180;
-    public int execClickDelayMax = 400;
+    public int execMaxCommandsPerHour = 120;
+    /**
+     * Wait before each click, sign and command, counted from when the menu it acts on appeared (a player reads the
+     * menu first), as in SkyFlip AutoBuy: base +/- a uniform random variance, drawn again for every action.
+     */
+    public int execClickDelayMs = 650;
+    public int execClickDelayVarianceMs = 250;
+    /** Pause between two commands (base +/- variance, in ms), like a player deciding what to do next. */
+    public int execCommandDelayMs = 4_000;
+    public int execCommandDelayVarianceMs = 2_500;
+    /**
+     * Staff macro checks (SkyFlip AutoBuy's): the executor stops the moment one is seen. A camera turn without the
+     * mouse, a block placed next to you, a cage, a hotbar slot change or menu opened without a key press, a teleport.
+     * All on by default.
+     */
+    public boolean staffCheckRotation = true;
+    public boolean staffCheckBlocks = true;
+    public boolean staffCheckCage = true;
+    public boolean staffCheckHotbarMenu = true;
+    public boolean staffCheckTeleport = true;
+    /**
+     * Breaks like a player's (SkyFlip AutoBuy's rest cycle): run for restFlipMinutes +/- variance, log out for
+     * restBreakMinutes +/- variance, log back in, go to the island and switch the executor back on. Off by default.
+     */
+    public boolean restCycle = false;
+    public long restFlipMinutes = 240;
+    public long restFlipVarianceMinutes = 30;
+    public long restBreakMinutes = 120;
+    public long restBreakVarianceMinutes = 20;
     /** How long one menu step may take before the command gives up, in seconds. */
     public int execStepTimeoutSeconds = 6;
     /** In Assist, how long to wait for you to click the final confirm, in seconds. */
@@ -110,9 +135,16 @@ public final class ClientConfig {
         overlaySide = Math.max(0, Math.min(2, overlaySide));
         overlayScale = Float.isFinite(overlayScale) ? Math.max(0.5f, Math.min(2f, overlayScale)) : 1f;
         taxPercent = Double.isFinite(taxPercent) ? Math.max(0, Math.min(5, taxPercent)) : 1.25;
-        execClickDelayMin = Math.max(50, Math.min(5_000, execClickDelayMin));
-        execClickDelayMax = Math.max(execClickDelayMin, Math.min(10_000, execClickDelayMax));
-        execStepTimeoutSeconds = Math.max(2, Math.min(60, execStepTimeoutSeconds));
+        execClickDelayMs = Math.max(0, Math.min(5_000, execClickDelayMs));
+        execClickDelayVarianceMs = Math.max(0, Math.min(execClickDelayMs, execClickDelayVarianceMs));
+        execCommandDelayMs = Math.max(0, Math.min(120_000, execCommandDelayMs));
+        execCommandDelayVarianceMs = Math.max(0, Math.min(execCommandDelayMs, execCommandDelayVarianceMs));
+        // A step must outlast its own wait.
+        execStepTimeoutSeconds = Math.max(Math.max(2, (execClickDelayMs + execClickDelayVarianceMs) / 1000 + 4), Math.min(60, execStepTimeoutSeconds));
+        restFlipMinutes = Math.max(10, Math.min(1440, restFlipMinutes));
+        restFlipVarianceMinutes = Math.max(0, Math.min(restFlipMinutes - 10, restFlipVarianceMinutes));
+        restBreakMinutes = Math.max(5, Math.min(1440, restBreakMinutes));
+        restBreakVarianceMinutes = Math.max(0, Math.min(restBreakMinutes - 5, restBreakVarianceMinutes));
         execAssistTimeoutSeconds = Math.max(10, Math.min(600, execAssistTimeoutSeconds));
         execStopAfterFailures = Math.max(0, Math.min(50, execStopAfterFailures));
         theme = theme == null ? "Midnight" : theme;

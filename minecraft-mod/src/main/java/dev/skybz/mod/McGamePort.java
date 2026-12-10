@@ -319,4 +319,94 @@ final class McGamePort implements GamePort {
         }
         return null;
     }
+
+    // ---- staff checks (copied from SkyFlip AutoBuy's MinecraftPort) ------------------------------------------------
+
+    private double mouseX = Double.NaN;
+    private double mouseY = Double.NaN;
+    private final java.util.Set<net.minecraft.client.KeyMapping> keysDown = new java.util.HashSet<>();
+    /** A key was pressed inside a screen (typing a command, Esc, ...) since the last {@link #userInput()}. */
+    volatile boolean screenInput;
+
+    /** The player moved the mouse or pressed a key since the last call. */
+    boolean userInput() {
+        boolean input = screenInput;
+        screenInput = false;
+        double x = mc.mouseHandler.xpos();
+        double y = mc.mouseHandler.ypos();
+        if (x != mouseX || y != mouseY) {
+            if (!Double.isNaN(mouseX)) {
+                input = true;
+            }
+            mouseX = x;
+            mouseY = y;
+        }
+        // Presses, not held keys: toggle sprint/sneak read as held for as long as they are on.
+        for (var k : mc.options.keyMappings) {
+            if (!k.isDown()) {
+                keysDown.remove(k);
+                continue;
+            }
+            if (keysDown.add(k)) {
+                input = true;
+            }
+        }
+        return input;
+    }
+
+    /** After joining a world, how long the server may still be moving the player to where they really are. */
+    private static final long SETTLE_MS = 5000;
+    private Object staffLevel;
+    private long staffLevelSince;
+
+    /**
+     * What the staff checks compare from tick to tick: position, view, hotbar slot, nearby blocks and the open screen.
+     *
+     * @param acting the executor is working in the Bazaar menus (its own screens and signs are not a staff check)
+     */
+    dev.skybz.client.exec.StaffCheck.Snapshot staffSnapshot(boolean acting) {
+        var p = mc.player;
+        var pos = p.blockPosition();
+        int solid = 0;
+        for (int dy = 0; dy <= 2; dy++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    var at = pos.offset(dx, dy, dz);
+                    if (!mc.level.getBlockState(at).getCollisionShape(mc.level, at).isEmpty()) {
+                        solid |= dev.skybz.client.exec.StaffCheck.bit(dx, dy, dz);
+                    }
+                }
+            }
+        }
+        Screen screen = mc.gui.screen();
+        String shown = null;
+        boolean own = false;
+        if (!idle(screen)) {
+            String title = BazaarText.clean(screen.getTitle().getString());
+            shown = screen.getClass().getName() + ":" + title;
+            own = acting && (screen instanceof AbstractContainerScreen<?> || screen instanceof AbstractSignEditScreen);
+        }
+        var v = p.getDeltaMovement();
+        double speed = p.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);
+        // A jump and a step-up can happen in the same tick (jumping into a block edge): 0.42 + 0.6 in vanilla.
+        double rise = p.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.JUMP_STRENGTH) + p.getJumpBoostPower() + p.maxUpStep();
+        long now = System.currentTimeMillis();
+        if (mc.level != staffLevel) {
+            staffLevel = mc.level;
+            staffLevelSince = now;
+        }
+        return new dev.skybz.client.exec.StaffCheck.Snapshot(mc.level, p.getX(), p.getY(), p.getZ(), v.x, v.y, v.z, speed, rise, p.getYRot(),
+                p.getXRot(), p.getInventory().getSelectedSlot(), pos.getX(), pos.getY(), pos.getZ(), solid, shown, own,
+                now - staffLevelSince < SETTLE_MS);
+    }
+
+    /** On the player's own private island: the SkyBlock sidebar's location line reads "Your Island". */
+    boolean onPrivateIsland() {
+        for (String line : McCompat.sidebarLines()) {
+            if (BazaarText.clean(line).contains("Your Island")) {
+                return true;
+            }
+        }
+        return false;
+    }
 }

@@ -744,8 +744,9 @@ public final class SkyBzUi {
     static final List<Double> MAX_ORDER = List.of(1e6, 2e6, 5e6, 10e6, 25e6, 50e6, 100e6);
     static final List<Double> RESERVE = List.of(0.0, 1e6, 5e6, 10e6, 25e6, 50e6);
     static final List<String> PER_HOUR = List.of("60", "120", "200", "400", "800");
-    static final List<String> PACE = List.of("Fast (120-250 ms)", "Normal (180-400 ms)", "Careful (400-900 ms)", "Slow (800-1800 ms)");
-    static final int[][] PACE_MS = {{120, 250}, {180, 400}, {400, 900}, {800, 1800}};
+    /** Pace presets: click delay +/- variance, then the pause between commands +/- variance (all ms). */
+    static final List<String> PACE = List.of("Quick (400 +/-150 ms)", "Human (650 +/-250 ms)", "Careful (1000 +/-400 ms)", "Slow (1500 +/-600 ms)");
+    static final int[][] PACE_MS = {{400, 150, 2_000, 1_200}, {650, 250, 4_000, 2_500}, {1_000, 400, 8_000, 5_000}, {1_500, 600, 15_000, 8_000}};
     static final List<String> STEP = List.of("4 s", "6 s", "10 s", "15 s");
     static final List<String> ASSIST_WAIT = List.of("30 s", "60 s", "90 s", "180 s", "300 s");
     static final List<String> FAILS = List.of("Never", "1", "3", "5", "10");
@@ -860,8 +861,8 @@ public final class SkyBzUi {
                 withCurrent(PER_HOUR, String.valueOf(cfg.execMaxCommandsPerHour)));
         ui.text("Commands per hour", rightCol.x(), y + 4, t.textDim);
         y += 19;
-        int paceIdx = paceIndex(cfg.execClickDelayMin, cfg.execClickDelayMax);
-        String pace = ui.cycle("pace", new Rect(rightCol.x() + labelW, y, 130, 15), paceIdx < 0 ? cfg.execClickDelayMin + "-" + cfg.execClickDelayMax
+        int paceIdx = paceIndex(cfg);
+        String pace = ui.cycle("pace", new Rect(rightCol.x() + labelW, y, 150, 15), paceIdx < 0 ? cfg.execClickDelayMs + " +/-" + cfg.execClickDelayVarianceMs
                 + " ms" : PACE.get(paceIdx), PACE);
         ui.text("Click pace", rightCol.x(), y + 4, t.textDim);
         y += 19;
@@ -896,8 +897,11 @@ public final class SkyBzUi {
         if (changed) {
             cfg.execMaxCommandsPerHour = newPerHour;
             if (newPace >= 0 && newPace != paceIdx) {
-                cfg.execClickDelayMin = PACE_MS[newPace][0];
-                cfg.execClickDelayMax = PACE_MS[newPace][1];
+                cfg.execClickDelayMs = PACE_MS[newPace][0];
+                cfg.execClickDelayVarianceMs = PACE_MS[newPace][1];
+                cfg.execCommandDelayMs = PACE_MS[newPace][2];
+                cfg.execCommandDelayVarianceMs = PACE_MS[newPace][3];
+                cfg.normalized();
             }
             cfg.execStepTimeoutSeconds = newStep;
             cfg.execAssistTimeoutSeconds = newAssist;
@@ -930,9 +934,10 @@ public final class SkyBzUi {
         }
     }
 
-    private static int paceIndex(int min, int max) {
+    private static int paceIndex(dev.skybz.client.config.ClientConfig c) {
         for (int i = 0; i < PACE_MS.length; i++) {
-            if (PACE_MS[i][0] == min && PACE_MS[i][1] == max) {
+            if (PACE_MS[i][0] == c.execClickDelayMs && PACE_MS[i][1] == c.execClickDelayVarianceMs && PACE_MS[i][2] == c.execCommandDelayMs
+                    && PACE_MS[i][3] == c.execCommandDelayVarianceMs) {
                 return i;
             }
         }
@@ -1157,7 +1162,7 @@ public final class SkyBzUi {
         }
         int labelW = 120;
         int half = (r.w() - 14 - 8) / 2;
-        int off = ui.beginScroll("settings", r, 480);
+        int off = ui.beginScroll("settings", r, 760);
         Rect a = new Rect(r.x(), r.y() - off, half, r.h());
         Rect b = new Rect(r.x() + half + 14, r.y() - off, half, r.h());
 
@@ -1243,6 +1248,7 @@ public final class SkyBzUi {
         y += 19;
         String tax = choice(b, y, labelW, "Your Bazaar tax", "tax", TAXES.get(taxIndex(cfg.taxPercent)), TAXES);
         y += 23;
+        y = drawProtections(b, y, labelW) + 8;
         y = section(b, y, "KEYS (Options > Controls > SkyBz)");
         ui.text("Open this window: Right Control · Executor off: F10", b.x(), y, t.textDim);
         y += 11;
@@ -1288,6 +1294,107 @@ public final class SkyBzUi {
             cfg.uiScale = "Auto".equals(scale) ? 0f : parseFloat(scale, cfg.uiScale);
             ctx.save();
         }
+    }
+
+    static final List<String> CLICK_MS = List.of("300", "400", "500", "650", "800", "1000", "1500", "2000");
+    static final List<String> CLICK_VAR_MS = List.of("0", "100", "150", "250", "400", "600");
+    static final List<String> COMMAND_S = List.of("1", "2", "4", "8", "15", "30");
+    static final List<String> COMMAND_VAR_S = List.of("0", "1", "2.5", "5", "8", "15");
+    static final List<String> RUN_MIN = List.of("30", "60", "120", "180", "240", "360");
+    static final List<String> RUN_VAR_MIN = List.of("0", "10", "20", "30", "60");
+    static final List<String> BREAK_MIN = List.of("10", "20", "30", "60", "120");
+    static final List<String> BREAK_VAR_MIN = List.of("0", "5", "10", "20", "30");
+
+    /**
+     * The executor's pacing (SkyFlip AutoBuy's delays: base +/- uniform variance, fresh for every action), its staff
+     * checks and its rest cycle. Returns where the section ends.
+     */
+    private int drawProtections(Rect a, int y, int labelW) {
+        Theme t = ui.t;
+        var cfg = ctx.config;
+        y = section(a, y, "EXECUTOR PACING (from SkyFlip AutoBuy)");
+        String click = choice(a, y, labelW, "Wait before a click, ms", "clickMs", String.valueOf(cfg.execClickDelayMs), withCurrent(CLICK_MS,
+                String.valueOf(cfg.execClickDelayMs)));
+        y += 19;
+        String clickVar = choice(a, y, labelW, "   +/- random, ms", "clickVar", String.valueOf(cfg.execClickDelayVarianceMs), withCurrent(CLICK_VAR_MS,
+                String.valueOf(cfg.execClickDelayVarianceMs)));
+        y += 19;
+        String cmd = choice(a, y, labelW, "Between commands, s", "cmdS", trim(cfg.execCommandDelayMs / 1000f), withCurrent(COMMAND_S,
+                trim(cfg.execCommandDelayMs / 1000f)));
+        y += 19;
+        String cmdVar = choice(a, y, labelW, "   +/- random, s", "cmdVar", trim(cfg.execCommandDelayVarianceMs / 1000f), withCurrent(COMMAND_VAR_S,
+                trim(cfg.execCommandDelayVarianceMs / 1000f)));
+        y += 19;
+        for (String line : ui.wrap("Each click waits from the moment its menu appears, as a player reads it first.", a.w())) {
+            ui.text(line, a.x(), y, t.textFaint);
+            y += 10;
+        }
+        y += 4;
+        y = section(a, y, "STAFF CHECKS (executor stops at once)");
+        boolean rot = toggle(a, y, labelW, "Camera turned", "scRot", cfg.staffCheckRotation);
+        y += 19;
+        boolean blocks = toggle(a, y, labelW, "Block placed next to you", "scBlocks", cfg.staffCheckBlocks);
+        y += 19;
+        boolean cage = toggle(a, y, labelW, "Caged", "scCage", cfg.staffCheckCage);
+        y += 19;
+        boolean hotbar = toggle(a, y, labelW, "Hotbar / menu changed", "scHotbar", cfg.staffCheckHotbarMenu);
+        y += 19;
+        boolean tp = toggle(a, y, labelW, "Teleported", "scTp", cfg.staffCheckTeleport);
+        y += 19;
+        var guard = ctx.guard;
+        String last = guard == null ? null : guard.lastStaffCheck();
+        ui.textFit(last == null ? "None seen this session." : "Last seen: " + last, a.x(), y, a.w(), last == null ? t.textFaint : t.negative);
+        y += 14;
+        y = section(a, y, "REST CYCLE (log out for breaks)");
+        boolean restOn = toggle(a, y, labelW, "Take breaks", "restOn", cfg.restCycle);
+        y += 19;
+        String run = choice(a, y, labelW, "Run for, min", "restRun", String.valueOf(cfg.restFlipMinutes), withCurrent(RUN_MIN,
+                String.valueOf(cfg.restFlipMinutes)));
+        y += 19;
+        String runVar = choice(a, y, labelW, "   +/- random, min", "restRunVar", String.valueOf(cfg.restFlipVarianceMinutes), withCurrent(RUN_VAR_MIN,
+                String.valueOf(cfg.restFlipVarianceMinutes)));
+        y += 19;
+        String brk = choice(a, y, labelW, "Break for, min", "restBreak", String.valueOf(cfg.restBreakMinutes), withCurrent(BREAK_MIN,
+                String.valueOf(cfg.restBreakMinutes)));
+        y += 19;
+        String brkVar = choice(a, y, labelW, "   +/- random, min", "restBreakVar", String.valueOf(cfg.restBreakVarianceMinutes), withCurrent(
+                BREAK_VAR_MIN, String.valueOf(cfg.restBreakVarianceMinutes)));
+        y += 19;
+        ui.textFit(guard == null ? "" : "Now: " + guard.restStatus(System.currentTimeMillis()), a.x(), y, a.w(), t.textDim);
+        y += 12;
+
+        int newClick = parseInt(click, cfg.execClickDelayMs);
+        int newClickVar = parseInt(clickVar, cfg.execClickDelayVarianceMs);
+        int newCmd = Math.round(parseFloat(cmd, cfg.execCommandDelayMs / 1000f) * 1000);
+        int newCmdVar = Math.round(parseFloat(cmdVar, cfg.execCommandDelayVarianceMs / 1000f) * 1000);
+        long newRun = parseInt(run, (int) cfg.restFlipMinutes);
+        long newRunVar = parseInt(runVar, (int) cfg.restFlipVarianceMinutes);
+        long newBrk = parseInt(brk, (int) cfg.restBreakMinutes);
+        long newBrkVar = parseInt(brkVar, (int) cfg.restBreakVarianceMinutes);
+        boolean changed = newClick != cfg.execClickDelayMs || newClickVar != cfg.execClickDelayVarianceMs || newCmd != cfg.execCommandDelayMs
+                || newCmdVar != cfg.execCommandDelayVarianceMs || rot != cfg.staffCheckRotation || blocks != cfg.staffCheckBlocks
+                || cage != cfg.staffCheckCage || hotbar != cfg.staffCheckHotbarMenu || tp != cfg.staffCheckTeleport || restOn != cfg.restCycle
+                || newRun != cfg.restFlipMinutes || newRunVar != cfg.restFlipVarianceMinutes || newBrk != cfg.restBreakMinutes
+                || newBrkVar != cfg.restBreakVarianceMinutes;
+        if (changed) {
+            cfg.execClickDelayMs = newClick;
+            cfg.execClickDelayVarianceMs = newClickVar;
+            cfg.execCommandDelayMs = newCmd;
+            cfg.execCommandDelayVarianceMs = newCmdVar;
+            cfg.staffCheckRotation = rot;
+            cfg.staffCheckBlocks = blocks;
+            cfg.staffCheckCage = cage;
+            cfg.staffCheckHotbarMenu = hotbar;
+            cfg.staffCheckTeleport = tp;
+            cfg.restCycle = restOn;
+            cfg.restFlipMinutes = newRun;
+            cfg.restFlipVarianceMinutes = newRunVar;
+            cfg.restBreakMinutes = newBrk;
+            cfg.restBreakVarianceMinutes = newBrkVar;
+            cfg.normalized();
+            ctx.save();
+        }
+        return y;
     }
 
     private static int taxIndex(double tax) {

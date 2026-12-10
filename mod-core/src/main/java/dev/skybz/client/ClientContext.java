@@ -40,6 +40,8 @@ public final class ClientContext {
     public final ConcurrentLinkedQueue<String> sounds = new ConcurrentLinkedQueue<>();
     /** The in-game executor; null until the game attaches one (and in tests that don't). */
     public volatile dev.skybz.client.exec.BazaarExecutor executor;
+    /** SkyFlip AutoBuy's staff checks and rest cycle around the executor (set by the game). */
+    public volatile dev.skybz.client.exec.SessionGuard guard;
     public volatile dev.skybz.client.exec.ExecutorLink link;
 
     public ClientContext(Path configDir, Supplier<String> playerName) {
@@ -76,7 +78,7 @@ public final class ClientContext {
 
     public dev.skybz.client.exec.BazaarExecutor.Guards guards() {
         return new dev.skybz.client.exec.BazaarExecutor.Guards(config.execMaxOrderCoins, config.execPurseReserve, config.execMaxCommandsPerHour,
-                config.execClickDelayMin, config.execClickDelayMax, config.execStepTimeoutSeconds * 1000L, config.execAssistTimeoutSeconds * 1000L,
+                config.execClickDelayMs, config.execClickDelayVarianceMs, config.execCommandDelayMs, config.execCommandDelayVarianceMs, config.execStepTimeoutSeconds * 1000L, config.execAssistTimeoutSeconds * 1000L,
                 config.execStopAfterFailures);
     }
 

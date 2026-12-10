@@ -86,6 +86,11 @@ public final class ExecutorLink {
                 }
                 executor.results.remove();
             }
+            // What the game showed that no command caused, in order: the backend must see every one.
+            for (Exec.Observation ob; (ob = executor.observations.peek()) != null; ) {
+                client.call("POST", "/api/v1/executor/observe", GSON.toJson(ob), Ok.class);
+                executor.observations.remove();
+            }
             if (executor.wantsWork() && status != null && Boolean.TRUE.equals(status.live()) && status.fault() == null) {
                 Exec.Next next = client.call("GET", "/api/v1/executor/next", null, Exec.Next.class);
                 if (next.command() != null) {

@@ -491,4 +491,96 @@ class BazaarExecutorTest {
         assertFalse(BazaarText.refusal("[Bazaar] Buy Order Setup! 64x Wheat for 1,000 coins."));
         assertEquals("100.0", BazaarText.priceText(100));
     }
+
+    // --- knowing where every order is ---------------------------------------------------------------------------
+
+    @Test
+    void reads_every_bazaar_order_message() {
+        assertEquals(new BazaarText.Seen("filled", "buy", NAME, 64L, null, null),
+                BazaarText.seen("[Bazaar] Your Buy Order for 64x Enchanted Diamond was filled!"));
+        assertEquals(new BazaarText.Seen("filled", "sell", NAME, 1_200L, null, null),
+                BazaarText.seen("[Bazaar] Your Sell Offer for 1,200x Enchanted Diamond was filled!"));
+        assertEquals(new BazaarText.Seen("cancelled", "buy", null, null, 12_345.0, null),
+                BazaarText.seen("[Bazaar] Cancelled! Refunded 12,345 coins from cancelling Buy Order!"));
+        assertEquals(new BazaarText.Seen("cancelled", "sell", NAME, 64L, null, null),
+                BazaarText.seen("[Bazaar] Cancelled! Refunded 64x Enchanted Diamond from cancelling Sell Offer!"));
+        assertEquals(new BazaarText.Seen("claimed", "buy", "Nessie Shard", 24L, null, 202_000.0),
+                BazaarText.seen("[Bazaar] Claimed 24x Nessie Shard worth 4.8M coins bought for 202k each!"));
+        assertEquals(new BazaarText.Seen("claimed", "sell", NAME, 64L, 7_660.8, 119.7),
+                BazaarText.seen("[Bazaar] Claimed 7,660.8 coins from selling 64x Enchanted Diamond at 119.7 each!"));
+        assertEquals(new BazaarText.Seen("setup", "buy", "Enchanted Iron Ingot", 50L, 26_085.0, null),
+                BazaarText.seen("[Bazaar] Buy Order Setup! 50x Enchanted Iron Ingot for 26,085 coins."));
+        assertEquals(new BazaarText.Seen("flipped", "sell", "Coal", 5L, null, null),
+                BazaarText.seen("[Bazaar] Order Flipped! 5x Coal for 13.0 coins of total expected profit."));
+        assertNull(BazaarText.seen("[Bazaar] Sold 1x Coal for 4.2 coins!"));
+    }
+
+    @Test
+    void messages_no_command_caused_go_to_the_backend() {
+        x.tick(now);
+        // By hand, with the executor idle (or off).
+        x.onChat("§6[Bazaar] §rCancelled! Refunded 12,345 coins from cancelling Buy Order!");
+        now += 50;
+        x.tick(now);
+        Exec.Observation ob = x.observations.poll();
+        assertNotNull(ob);
+        assertEquals(("cancelled"), ob.kind());
+        assertEquals(12_345.0, ob.coins());
+        assertEquals(1, ob.seq());
+
+        // A command's own messages are its result, not an observation; a fill notice always is one.
+        x.setMode(Mode.AUTO);
+        game.orders.add(new FakeGame.Order("BUY", 99.0, 100, 0, 0));
+        Exec.Result r = run(new Exec.Command(1, "cancel", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 99.0, null, 100L, 0L, null, 0));
+        assertEquals("done", r.outcome(), r.reason());
+        x.onChat("[Bazaar] Your Sell Offer for 64x Enchanted Diamond was filled!");
+        now += 50;
+        x.tick(now);
+        List<String> kinds = new ArrayList<>();
+        for (Exec.Observation o; (o = x.observations.poll()) != null; ) {
+            kinds.add(o.kind());
+        }
+        assertEquals(List.of("filled"), kinds);
+    }
+
+    // --- pacing --------------------------------------------------------------------------------------------------
+
+    @Test
+    void clicks_wait_for_the_menu_to_be_read_and_commands_are_spaced() {
+        guards = new Guards(5_000_000, 1_000_000, 400, 800, 200, 5_000, 1_000, 20_000, 90_000, 0);
+        x.setMode(Mode.AUTO);
+        x.tick(now);
+        x.offer(cmd(1, "place", "buy", 100.1, 10_000));
+        // Track how long each menu was up before the executor clicked in it.
+        String menu = null;
+        long since = now;
+        long fastest = Long.MAX_VALUE;
+        int clicks = game.clicked.size();
+        Exec.Result r = null;
+        for (int i = 0; i < 4_000 && r == null; i++) {
+            now += 50;
+            x.tick(now);
+            String shown = game.menu == null ? "none" : game.menu.title();
+            if (game.clicked.size() > clicks) {
+                fastest = Math.min(fastest, now - since);
+                clicks = game.clicked.size();
+            }
+            if (!shown.equals(menu)) {
+                menu = shown;
+                since = now;
+            }
+            r = x.results.poll();
+        }
+        assertNotNull(r);
+        assertEquals("done", r.outcome(), r.reason());
+        assertTrue(fastest >= 600, "a click came " + fastest + " ms after its menu appeared");
+        // The next command waits out the pause between commands (5 s +/- 1 s).
+        long finished = now;
+        x.offer(cmd(2, "place", "buy", 100.1, 10_000));
+        while (x.busy() == false && now - finished < 10_000) {
+            now += 50;
+            x.tick(now);
+        }
+        assertTrue(now - finished >= 4_000, "started " + (now - finished) + " ms after the last command");
+    }
 }

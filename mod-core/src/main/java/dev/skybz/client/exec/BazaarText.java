@@ -48,6 +48,56 @@ public final class BazaarText {
     /** "[Bazaar] Order Flipped! 5x Coal for 13.0 coins of total expected profit." */
     private static final Pattern FLIPPED = Pattern.compile("(?i)^\\[Bazaar\\] Order Flipped!");
     private static final Pattern SOLD = Pattern.compile("(?i)^\\[Bazaar\\] Sold " + NUM + "x (.+?) for " + NUM + " coins");
+    // Every Bazaar message about an order, for knowing where each order is (formats from Hypixel's chat).
+    private static final Pattern SEEN_FILLED = Pattern.compile("(?i)^\\[Bazaar\\] Your (Buy Order|Sell Offer) for " + NUM + "x (.+?) was filled!");
+    private static final Pattern SEEN_CANCEL_BUY = Pattern.compile("(?i)^\\[Bazaar\\] Cancelled! Refunded " + NUM + " coins from cancelling Buy Order");
+    private static final Pattern SEEN_CANCEL_SELL = Pattern.compile("(?i)^\\[Bazaar\\] Cancelled! Refunded " + NUM + "x (.+?) from cancelling Sell Offer");
+    private static final Pattern SEEN_CLAIM_BUY = Pattern.compile("(?i)^\\[Bazaar\\] Claimed " + NUM + "x (.+?) worth .+? coins bought for ([0-9.,]+[kmb]?) each");
+    private static final Pattern SEEN_CLAIM_SELL = Pattern.compile("(?i)^\\[Bazaar\\] Claimed " + NUM + " coins from selling " + NUM + "x (.+?) at ([0-9.,]+[kmb]?) each");
+    private static final Pattern SEEN_SETUP = Pattern.compile("(?i)^\\[Bazaar\\] (Buy Order|Sell Offer) Setup! " + NUM + "x (.+?) for " + NUM + " coins");
+    private static final Pattern SEEN_FLIPPED = Pattern.compile("(?i)^\\[Bazaar\\] Order Flipped! " + NUM + "x (.+?) for ");
+
+    /** What a Bazaar message says about an order: kind (filled, cancelled, claimed, setup, flipped), side and the rest. */
+    public record Seen(String kind, String side, String name, Long amount, Double coins, Double price) {}
+
+    /** The order event in a chat line (formatting codes removed), or null. */
+    public static Seen seen(String chat) {
+        Matcher m;
+        if ((m = SEEN_FILLED.matcher(chat)).find()) {
+            return new Seen("filled", side(m.group(1)), m.group(3).trim(), (long) number(m.group(2)), null, null);
+        }
+        if ((m = SEEN_CANCEL_BUY.matcher(chat)).find()) {
+            return new Seen("cancelled", "buy", null, null, number(m.group(1)), null);
+        }
+        if ((m = SEEN_CANCEL_SELL.matcher(chat)).find()) {
+            return new Seen("cancelled", "sell", m.group(2).trim(), (long) number(m.group(1)), null, null);
+        }
+        if ((m = SEEN_CLAIM_BUY.matcher(chat)).find()) {
+            return new Seen("claimed", "buy", m.group(2).trim(), (long) number(m.group(1)), null, shortNumber(m.group(3)));
+        }
+        if ((m = SEEN_CLAIM_SELL.matcher(chat)).find()) {
+            return new Seen("claimed", "sell", m.group(3).trim(), (long) number(m.group(2)), number(m.group(1)), shortNumber(m.group(4)));
+        }
+        if ((m = SEEN_SETUP.matcher(chat)).find()) {
+            return new Seen("setup", side(m.group(1)), m.group(3).trim(), (long) number(m.group(2)), number(m.group(4)), null);
+        }
+        if ((m = SEEN_FLIPPED.matcher(chat)).find()) {
+            return new Seen("flipped", "sell", m.group(2).trim(), (long) number(m.group(1)), null, null);
+        }
+        return null;
+    }
+
+    private static String side(String what) {
+        return what.toLowerCase(Locale.ROOT).startsWith("buy") ? "buy" : "sell";
+    }
+
+    /** "202k" → 202000, "4.8M" → 4800000, "1,234.5" → 1234.5. */
+    static double shortNumber(String s) {
+        String t = s.trim().toLowerCase(Locale.ROOT);
+        double mult = t.endsWith("k") ? 1e3 : t.endsWith("m") ? 1e6 : t.endsWith("b") ? 1e9 : 1;
+        return number(mult == 1 ? t : t.substring(0, t.length() - 1)) * mult;
+    }
+
     private static final List<String> REFUSALS = List.of(
             "you need the cookie buff",
             "don't have enough",

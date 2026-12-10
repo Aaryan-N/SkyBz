@@ -76,11 +76,15 @@ public final class SkyBzMod implements ClientModInitializer {
 
         McGamePort port = new McGamePort();
         ctx.attachExecutor(port, BuildInfo.VERSION);
+        guard = new dev.skybz.client.exec.SessionGuard(ctx.executor, () -> ctx.config, ctx.chat::add, new GuardGame(port));
+        ctx.guard = guard;
         Hotkeys hotkeys = new Hotkeys(ctx, port::sendCommand);
         new BazaarScreens(ctx).register();
         // Key mappings don't fire while a menu is open, and the executor works in menus: catch the executor keys there
         // too (never while typing in a text box or a sign).
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> ScreenKeyboardEvents.beforeKeyPress(screen).register((s, event) -> {
+            // The player's own key press in a screen: whatever follows is theirs, not a staff check.
+            port.screenInput = true;
             if (stop.matches(event)) {
                 stopExecutor();
                 return;
@@ -101,6 +105,11 @@ public final class SkyBzMod implements ClientModInitializer {
                 return;
             }
             String text = message.getString();
+            try {
+                guard.onChat(dev.skybz.client.exec.BazaarText.clean(text), System.currentTimeMillis());
+            } catch (RuntimeException e) {
+                LOG.warn("Guard failed on a chat message", e);
+            }
             if (ctx.executor != null) {
                 ctx.executor.onChat(text);
             }
@@ -114,6 +123,8 @@ public final class SkyBzMod implements ClientModInitializer {
                 stopExecutor();
             }
             try {
+                // Before the executor acts this tick: a staff check stops everything first.
+                guard.tick(now);
                 ctx.executor.tick(now);
             } catch (RuntimeException e) {
                 LOG.error("Executor failed; switching it off", e);
@@ -196,6 +207,92 @@ public final class SkyBzMod implements ClientModInitializer {
     }
 
     private long assistPingsSeen;
+    private dev.skybz.client.exec.SessionGuard guard;
+    /** The server logged out of for a break, to come back to. */
+    private net.minecraft.client.multiplayer.ServerData restServer;
+
+    /** The game side of the guard: copied from SkyFlip AutoBuy's mod (logging out and back in, warps, the alarm). */
+    private final class GuardGame implements dev.skybz.client.exec.SessionGuard.Game {
+        private final McGamePort port;
+
+        GuardGame(McGamePort port) {
+            this.port = port;
+        }
+
+        @Override
+        public boolean ready() {
+            return port.ready();
+        }
+
+        @Override
+        public boolean inSkyBlock() {
+            return port.onSkyBlock();
+        }
+
+        @Override
+        public boolean onIsland() {
+            return port.onPrivateIsland();
+        }
+
+        @Override
+        public boolean userInput() {
+            return port.userInput();
+        }
+
+        @Override
+        public dev.skybz.client.exec.StaffCheck.Snapshot snapshot(boolean acting) {
+            return port.staffSnapshot(acting);
+        }
+
+        @Override
+        public void command(String command) {
+            port.sendCommand(command);
+        }
+
+        @Override
+        public void disconnect(String why) {
+            Minecraft client = Minecraft.getInstance();
+            restServer = client.getCurrentServer();
+            if (restServer == null || client.isLocalServer()) {
+                guard.rest().cancel("NOT ON A SERVER");
+                return;
+            }
+            client.schedule(() -> {
+                if (client.level != null) {
+                    client.disconnectFromWorld(net.minecraft.network.chat.Component.literal(why));
+                }
+            });
+        }
+
+        @Override
+        public void reconnect() {
+            Minecraft client = Minecraft.getInstance();
+            if (restServer == null) {
+                guard.rest().cancel("NO SERVER TO RETURN TO");
+                return;
+            }
+            // Still trying from the last attempt: let it finish.
+            if (client.gui.screen() instanceof net.minecraft.client.gui.screens.ConnectScreen) {
+                return;
+            }
+            var server = restServer;
+            client.schedule(() -> {
+                if (client.level == null) {
+                    net.minecraft.client.gui.screens.ConnectScreen.startConnecting(
+                            new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(new net.minecraft.client.gui.screens.TitleScreen()),
+                            client, net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(server.ip), server, false, null);
+                }
+            });
+        }
+
+        @Override
+        public void alarm() {
+            var sm = Minecraft.getInstance().getSoundManager();
+            var pling = net.minecraft.sounds.SoundEvents.NOTE_BLOCK_PLING.value();
+            sm.play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(pling, 0.5f, 1f));
+            sm.play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BASS.value(), 0.5f, 1f));
+        }
+    }
 
     /** Short notification sounds: three low notes when outbid, two high when filled, one when Assist needs a click. */
     private static void playSound(String kind) {
