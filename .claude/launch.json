@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "skybz-backend",
+      "runtimeExecutable": "backend-rs/target/debug/skybz-backend.exe",
+      "runtimeArgs": [],
+      "port": 8090
+    }
+  ]
+}

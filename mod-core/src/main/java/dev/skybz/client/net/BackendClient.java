@@ -50,6 +50,9 @@ public final class BackendClient {
     static final long ORDERS_EVERY_MS = 2_000;
     static final long FLIPS_EVERY_MS = 15_000;
     static final long PROFIT_EVERY_MS = 30_000;
+    static final long BOOK_EVERY_MS = 15_000;
+    static final long RISK_EVERY_MS = 30_000;
+    static final long PRODUCT_FRESH_MS = 15_000;
 
     private static final Gson GSON = new Gson();
 
@@ -63,6 +66,15 @@ public final class BackendClient {
     public volatile Api.Orders orders;
     public volatile Api.Flips flips;
     public volatile Api.Profit profit;
+    /** Every product's top of book and name (for the Bazaar overlays); empty until the first fetch. */
+    public volatile Book book = Book.EMPTY;
+    /**
+     * The active risk settings as the backend sent them (all fields, so a change can be sent back whole: the backend
+     * resets any field missing from a PUT to its default). Null until fetched.
+     */
+    public volatile JsonObject risk;
+    /** The last product asked for with {@link #requestProduct}, or null. */
+    public volatile Api.ProductDetail product;
     /** Recent activity, oldest first (at most 100). */
     public volatile List<Api.Notice> notices = List.of();
     /** Notices that arrived since the game last drained them (for toasts). The first fetch after connecting is not queued. */
@@ -72,6 +84,10 @@ public final class BackendClient {
     private long noticeSeq;
     private long flipsAt;
     private long profitAt;
+    private long bookAt;
+    private long riskAt;
+    private volatile String productWanted;
+    private volatile long productAt;
     private String lastKey = "";
 
     private ScheduledExecutorService poller;
@@ -122,6 +138,12 @@ public final class BackendClient {
         noticeSeq = 0;
         flipsAt = 0;
         profitAt = 0;
+        bookAt = 0;
+        riskAt = 0;
+        book = Book.EMPTY;
+        risk = null;
+        product = null;
+        productAt = 0;
         status = Status.CONNECTING;
         lastError = null;
     }
@@ -149,6 +171,36 @@ public final class BackendClient {
             if (now - profitAt >= PROFIT_EVERY_MS) {
                 profit = get("/api/v1/profit", Api.Profit.class);
                 profitAt = now;
+            }
+            if (now - bookAt >= BOOK_EVERY_MS) {
+                try {
+                    book = Book.parse(sendRaw("GET", "/api/v1/market/book", null));
+                } catch (ApiException | RuntimeException e) {
+                    // an old backend without the endpoint, or a bad answer: keep the last book
+                }
+                bookAt = now;
+            }
+            if (now - riskAt >= RISK_EVERY_MS) {
+                try {
+                    risk = get("/api/v1/config/risk", JsonObject.class);
+                } catch (ApiException e) {
+                    if (e.status == 401 || e.status == 0) {
+                        throw e;
+                    }
+                }
+                riskAt = now;
+            }
+            String want = productWanted;
+            if (want != null && (product == null || !want.equals(product.productId()) || now - productAt >= PRODUCT_FRESH_MS)) {
+                try {
+                    product = get("/api/v1/products/" + encode(want), Api.ProductDetail.class);
+                } catch (ApiException e) {
+                    if (e.status != 404) {
+                        throw e;
+                    }
+                    product = new Api.ProductDetail(want, 0, null, null, null, null);
+                }
+                productAt = now;
             }
             status = Status.ONLINE;
             lastOk = now;
@@ -220,6 +272,35 @@ public final class BackendClient {
         });
     }
 
+    /**
+     * Asks for one product's detail (order book, history, SkyBz's score) on the next polls, until another is asked for.
+     * The answer appears in {@link #product}.
+     */
+    public void requestProduct(String productId) {
+        if (productId != null && !productId.equals(productWanted)) {
+            productWanted = productId;
+            productAt = 0;
+        }
+    }
+
+    /**
+     * Changes risk settings: {@code changes} is applied over the last settings fetched and the whole object is sent
+     * (the backend resets any missing field to its default).
+     */
+    public CompletableFuture<String> putRisk(JsonObject changes) {
+        return async(() -> {
+            JsonObject base = risk != null ? risk.deepCopy() : get("/api/v1/config/risk", JsonObject.class);
+            for (var e : changes.entrySet()) {
+                base.add(e.getKey(), e.getValue());
+            }
+            JsonObject r = send("PUT", "/api/v1/config/risk", base.toString(), JsonObject.class);
+            if (r.has("risk") && r.get("risk").isJsonObject()) {
+                risk = r.getAsJsonObject("risk");
+            }
+            return "Settings saved";
+        });
+    }
+
     /** Stops buying for one open flip (what was bought is still sold). */
     public CompletableFuture<String> cancelFlip(String flipId, String product) {
         return async(() -> {
@@ -274,6 +355,20 @@ public final class BackendClient {
     }
 
     private <T> T send(String method, String path, String body, Class<T> type) throws ApiException {
+        String text = sendRaw(method, path, body);
+        try {
+            T value = GSON.fromJson(text, type);
+            if (value == null) {
+                throw new ApiException(200, "empty answer from " + path);
+            }
+            return value;
+        } catch (JsonParseException e) {
+            throw new ApiException(200, "unexpected answer from " + path);
+        }
+    }
+
+    /** The body of a successful answer. */
+    private String sendRaw(String method, String path, String body) throws ApiException {
         Settings s = settings.get();
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("X-Admin-Token", s.token() == null ? "" : s.token().trim());
@@ -307,15 +402,7 @@ public final class BackendClient {
             }
             throw new ApiException(reply.status(), msg);
         }
-        try {
-            T value = GSON.fromJson(reply.body(), type);
-            if (value == null) {
-                throw new ApiException(reply.status(), "empty answer from " + path);
-            }
-            return value;
-        } catch (JsonParseException e) {
-            throw new ApiException(reply.status(), "unexpected answer from " + path);
-        }
+        return reply.body();
     }
 
     static String base(String url) {

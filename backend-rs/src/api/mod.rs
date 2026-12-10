@@ -92,6 +92,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/flips", get(flips))
         .route("/products/{id}", get(product))
         .route("/market/status", get(market_status))
+        .route("/market/book", get(market_book))
         .route("/orders", get(orders_summary))
         .route("/orders/history", get(orders_history))
         .route("/flips/{id}/cancel", post(cancel_flip))
@@ -189,6 +190,46 @@ async fn product(State(s): State<Arc<AppState>>, Path(id): Path<String>) -> Resp
         "flip": flip,
     }))
     .into_response()
+}
+
+/// Every product's top of book in a compact form, for the mod's Bazaar overlays (which mark orders as top, matched or
+/// outbid): the best two price levels of each side with their order counts and amounts, the hourly flows, and the
+/// in-game name. About a tenth of the size of `/flips?all=true`.
+async fn market_book(State(s): State<Arc<AppState>>) -> Response {
+    let snap = s.market.snapshot();
+    let names = match &s.orders {
+        Some(o) => o.names().await,
+        None => Default::default(),
+    };
+    Json(book_json(&snap.products, &names, snap.last_updated)).into_response()
+}
+
+fn book_json(
+    products: &std::collections::HashMap<String, Arc<crate::market::model::Product>>,
+    names: &std::collections::HashMap<String, String>,
+    last_updated: i64,
+) -> serde_json::Value {
+    let side = |l: &[crate::market::model::Level]| -> serde_json::Value {
+        let at = |i: usize| l.get(i).map(|v| serde_json::json!([v.price, v.orders, v.amount])).unwrap_or(serde_json::Value::Null);
+        serde_json::json!([at(0), at(1)])
+    };
+    let mut ids: Vec<&String> = products.keys().collect();
+    ids.sort();
+    let list: Vec<serde_json::Value> = ids
+        .into_iter()
+        .map(|id| {
+            let p = &products[id];
+            serde_json::json!({
+                "i": id,
+                "n": names.get(id),
+                "b": side(&p.bids),
+                "a": side(&p.asks),
+                "s": p.insta_sells_week as f64 / 168.0,
+                "u": p.insta_buys_week as f64 / 168.0,
+            })
+        })
+        .collect();
+    serde_json::json!({ "lastUpdated": last_updated, "products": list })
 }
 
 async fn market_status(State(s): State<Arc<AppState>>) -> Response {
@@ -372,5 +413,32 @@ mod tests {
         assert!(!token_matches(t, ""));
         assert!(!token_matches("short", "short"));
         assert!(!token_matches("", ""));
+    }
+
+    #[test]
+    fn market_book_is_compact_top_of_book() {
+        use crate::market::model::{Level, Product};
+        let lvl = |price, orders, amount| Level { price, orders, amount };
+        let p = Product {
+            id: "COAL".into(),
+            bids: vec![lvl(10.0, 2, 640), lvl(9.9, 1, 64), lvl(9.0, 1, 1)],
+            asks: vec![lvl(12.0, 1, 100)],
+            insta_sells_week: 1680,
+            insta_buys_week: 3360,
+            ..Default::default()
+        };
+        let mut products = std::collections::HashMap::new();
+        products.insert("COAL".to_string(), Arc::new(p));
+        let mut names = std::collections::HashMap::new();
+        names.insert("COAL".to_string(), "Coal".to_string());
+        let v = book_json(&products, &names, 5);
+        assert_eq!(v["lastUpdated"], 5);
+        let c = &v["products"][0];
+        assert_eq!(c["i"], "COAL");
+        assert_eq!(c["n"], "Coal");
+        assert_eq!(c["b"], serde_json::json!([[10.0, 2, 640], [9.9, 1, 64]]));
+        assert_eq!(c["a"], serde_json::json!([[12.0, 1, 100], null]));
+        assert_eq!(c["s"], 10.0);
+        assert_eq!(c["u"], 20.0);
     }
 }

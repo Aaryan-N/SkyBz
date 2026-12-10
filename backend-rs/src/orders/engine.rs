@@ -475,6 +475,11 @@ impl Orders {
         self.inner.lock().await.live.names = names;
     }
 
+    /// Product id → in-game name (empty until Hypixel's item list has loaded).
+    pub async fn names(&self) -> std::collections::HashMap<String, String> {
+        self.inner.lock().await.live.names.clone()
+    }
+
     // --- the in-game executor -------------------------------------------------------------------------------------
 
     /// The executor's heartbeat; answers with what the backend wants from it.

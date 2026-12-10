@@ -73,7 +73,17 @@ public final class Api {
 
     /** A scored product from /flips. */
     public record Candidate(String productId, boolean eligible, double buyAt, double sellAt, double margin, int quantity, double capital,
-            double cycleHours, double profitPerHour, double profitPerCycle, double risk, double score, List<Flag> flags) {}
+            double cycleHours, double profitPerHour, double profitPerCycle, double risk, double score, List<Flag> flags, double bestBid,
+            double bestAsk, double netPerItem, double instaSellsPerHour, double instaBuysPerHour, int bidCompetitors, int askCompetitors,
+            double buyHours, double sellHours, double confidence, List<String> rejected) {}
+
+    /** {@code /products/{id}}: one product's book, its history and SkyBz's score (null when not scored). */
+    public record ProductDetail(String productId, long lastUpdated, History history, Candidate flip, List<Level> bids, List<Level> asks) {}
+
+    public record History(Double medianSpread24h, Double medianMid24h, Double medianMid7d, Double bidChurnPerHour, Double askChurnPerHour,
+            Double coverageHours) {}
+
+    public record Level(double price, long amount, int orders) {}
 
     public record Flips(List<Candidate> flips, long lastUpdated) {}
 

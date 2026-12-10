@@ -28,8 +28,42 @@ public final class ClientConfig {
     public boolean toasts = true;
     /** Also toast every opening and fill (busy). */
     public boolean toastFills = false;
-    public float uiScale = 1.0f;
+    /** The window's scale; 0 picks one from the screen size. */
+    public float uiScale = 0f;
     public String theme = "Midnight";
+
+    // HUD.
+    /** 0 compact, 1 normal, 2 detailed. */
+    public int hudLayout = 1;
+    public float hudScale = 1.0f;
+    /** Moves the HUD from its corner, in GUI pixels. */
+    public int hudOffsetX = 0;
+    public int hudOffsetY = 0;
+    public boolean hudShowExecutor = true;
+    /** Your own orders seen in Manage Orders (not SkyBz's), with top/outbid. */
+    public boolean hudShowWatched = true;
+    public boolean hudShowOpportunities = false;
+    /** Also show the HUD when the backend is unreachable (as a status line). */
+    public boolean hudWhenOffline = true;
+
+    // Bazaar menu overlays.
+    public boolean overlays = true;
+    /** The side panel beside Bazaar menus. */
+    public boolean overlayPanel = true;
+    /** Coloured backgrounds on orders in Manage Orders. */
+    public boolean overlayHighlight = true;
+    /** Extra lines in order and product tooltips. */
+    public boolean overlayTooltips = true;
+    /** 0 automatic, 1 left of the menu, 2 right of the menu. */
+    public int overlaySide = 0;
+    public float overlayScale = 1.0f;
+
+    // Alerts for your own orders (seen in Manage Orders or placed while the game was open).
+    public boolean alertOutbidChat = true;
+    public boolean alertOutbidSound = true;
+    public boolean alertFilledSound = true;
+    /** Your Bazaar tax in percent: 1.25, 1.125 or 1 with the Bazaar Flipper upgrades. */
+    public double taxPercent = 1.25;
 
     // The in-game executor's own limits. The backend cannot change these: they are checked in the game before
     // anything is clicked, whatever the backend asks for.
@@ -39,6 +73,19 @@ public final class ClientConfig {
     public double execPurseReserve = 1_000_000;
     /** Most commands (each a few clicks) carried out per hour. */
     public int execMaxCommandsPerHour = 400;
+    /** Pause between clicks, in milliseconds (a random time between the two). */
+    public int execClickDelayMin = 180;
+    public int execClickDelayMax = 400;
+    /** How long one menu step may take before the command gives up, in seconds. */
+    public int execStepTimeoutSeconds = 6;
+    /** In Assist, how long to wait for you to click the final confirm, in seconds. */
+    public int execAssistTimeoutSeconds = 90;
+    /** Switch the executor off after this many refused or failed commands in a row (0: never). */
+    public int execStopAfterFailures = 3;
+    /** Ping when Assist is waiting for your confirm click. */
+    public boolean execAssistSound = true;
+    /** Only work while no other menu is open (never take over a menu you opened). */
+    public boolean execOnlyWhenIdle = true;
 
     /** Not saved in config.json. */
     public transient String token = "";
@@ -55,7 +102,19 @@ public final class ClientConfig {
         operator = operator == null ? "" : operator.trim();
         hudCorner = Math.floorMod(hudCorner, 4);
         hudRows = Math.max(0, Math.min(10, hudRows));
-        uiScale = Float.isFinite(uiScale) ? Math.max(0.5f, Math.min(2f, uiScale)) : 1f;
+        uiScale = Float.isFinite(uiScale) && uiScale != 0 ? Math.max(0.5f, Math.min(3f, uiScale)) : 0f;
+        hudLayout = Math.max(0, Math.min(2, hudLayout));
+        hudScale = Float.isFinite(hudScale) ? Math.max(0.5f, Math.min(3f, hudScale)) : 1f;
+        hudOffsetX = Math.max(-2000, Math.min(2000, hudOffsetX));
+        hudOffsetY = Math.max(-2000, Math.min(2000, hudOffsetY));
+        overlaySide = Math.max(0, Math.min(2, overlaySide));
+        overlayScale = Float.isFinite(overlayScale) ? Math.max(0.5f, Math.min(2f, overlayScale)) : 1f;
+        taxPercent = Double.isFinite(taxPercent) ? Math.max(0, Math.min(5, taxPercent)) : 1.25;
+        execClickDelayMin = Math.max(50, Math.min(5_000, execClickDelayMin));
+        execClickDelayMax = Math.max(execClickDelayMin, Math.min(10_000, execClickDelayMax));
+        execStepTimeoutSeconds = Math.max(2, Math.min(60, execStepTimeoutSeconds));
+        execAssistTimeoutSeconds = Math.max(10, Math.min(600, execAssistTimeoutSeconds));
+        execStopAfterFailures = Math.max(0, Math.min(50, execStopAfterFailures));
         theme = theme == null ? "Midnight" : theme;
         execMaxOrderCoins = Double.isFinite(execMaxOrderCoins) ? Math.max(0, Math.min(1_000_000_000, execMaxOrderCoins)) : 5_000_000;
         execPurseReserve = Double.isFinite(execPurseReserve) ? Math.max(0, execPurseReserve) : 1_000_000;

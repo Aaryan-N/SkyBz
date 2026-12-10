@@ -33,7 +33,12 @@ public final class BazaarExecutor {
     }
 
     /** The player's own limits. */
-    public record Guards(double maxOrderCoins, double purseReserve, int maxCommandsPerHour) {}
+    public record Guards(double maxOrderCoins, double purseReserve, int maxCommandsPerHour, int clickDelayMin, int clickDelayMax,
+            long stepMs, long assistMs, int stopAfterFailures) {
+        public Guards(double maxOrderCoins, double purseReserve, int maxCommandsPerHour) {
+            this(maxOrderCoins, purseReserve, maxCommandsPerHour, 180, 400, STEP_MS, ASSIST_MS, 0);
+        }
+    }
 
     static final long STEP_MS = 6_000;
     static final long CHAT_MS = 8_000;
@@ -52,6 +57,8 @@ public final class BazaarExecutor {
     public final ConcurrentLinkedQueue<Exec.Result> results = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<String> chatIn = new ConcurrentLinkedQueue<>();
     public final AtomicLong fillHints = new AtomicLong();
+    /** Counts each time Assist hands a confirm screen to the player (the game pings on a change). */
+    public final AtomicLong assistPings = new AtomicLong();
     private final Deque<Long> started = new ArrayDeque<>();
     private Job job;
     /** The last answers, so a command sent again (its answer was lost) is answered again, not done twice. */
@@ -207,6 +214,17 @@ public final class BazaarExecutor {
     }
 
     private void finish(Exec.Result r) {
+        if ("done".equals(r.outcome()) || "cancelled".equals(r.outcome())) {
+            failuresInRow = 0;
+        } else {
+            failuresInRow++;
+            int limit = guards.get().stopAfterFailures();
+            if (limit > 0 && failuresInRow >= limit && mode != Mode.OFF) {
+                mode = Mode.OFF;
+                say.accept("Executor OFF: " + failuresInRow + " commands in a row failed or were refused. Check the Executor page.");
+                journal.write("mode", "OFF (failures)", null);
+            }
+        }
         results.add(r);
         answered.addLast(r);
         while (answered.size() > 20) {
@@ -216,7 +234,17 @@ public final class BazaarExecutor {
     }
 
     long gap() {
-        return 180 + random.nextInt(220);
+        Guards g = guards.get();
+        int lo = Math.max(1, g.clickDelayMin());
+        int hi = Math.max(lo + 1, g.clickDelayMax());
+        return lo + random.nextInt(hi - lo);
+    }
+
+    /** Commands that failed or were refused in a row (a success resets it). */
+    private int failuresInRow;
+
+    public int failuresInRow() {
+        return failuresInRow;
     }
 
     // ---- one command -----------------------------------------------------------------------------------------------
@@ -244,7 +272,7 @@ public final class BazaarExecutor {
         final List<String> chat = new ArrayList<>();
         int at;
         long stepStart;
-        long timeout = STEP_MS;
+        long timeout = guards.get().stepMs();
         /** Set by a step for the step after it (waiting for a chat message takes longer than a menu). */
         long nextTimeout;
         String waiting = "";
@@ -473,8 +501,9 @@ public final class BazaarExecutor {
                 uncertain = true;
             } else {
                 say.accept("Check and click to confirm: " + (buy ? "buy order " : "sell offer ") + amount + "x " + name + " at " + BazaarText.priceText(price));
+                assistPings.incrementAndGet();
             }
-            nextTimeout = mode == Mode.AUTO ? CHAT_MS : ASSIST_MS;
+            nextTimeout = mode == Mode.AUTO ? CHAT_MS : guards.get().assistMs();
             return true;
         }
 
@@ -669,7 +698,7 @@ public final class BazaarExecutor {
                     j.nextTimeout = CHAT_MS;
                 } else {
                     say.accept("Click Sell Instantly to sell " + c.amount() + "x " + name);
-                    j.nextTimeout = ASSIST_MS;
+                    j.nextTimeout = guards.get().assistMs();
                 }
                 return true;
             });
@@ -768,7 +797,7 @@ public final class BazaarExecutor {
                     at++;
                     stepStart = now;
                     waiting = "";
-                    timeout = nextTimeout > 0 ? nextTimeout : STEP_MS;
+                    timeout = nextTimeout > 0 ? nextTimeout : guards.get().stepMs();
                     nextTimeout = 0;
                     if (actedOn != null) {
                         return;

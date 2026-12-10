@@ -71,7 +71,9 @@ public final class ClientContext {
     }
 
     public dev.skybz.client.exec.BazaarExecutor.Guards guards() {
-        return new dev.skybz.client.exec.BazaarExecutor.Guards(config.execMaxOrderCoins, config.execPurseReserve, config.execMaxCommandsPerHour);
+        return new dev.skybz.client.exec.BazaarExecutor.Guards(config.execMaxOrderCoins, config.execPurseReserve, config.execMaxCommandsPerHour,
+                config.execClickDelayMin, config.execClickDelayMax, config.execStepTimeoutSeconds * 1000L, config.execAssistTimeoutSeconds * 1000L,
+                config.execStopAfterFailures);
     }
 
     /** Creates the executor (switched off) on top of the game's {@code port} and starts its link to the backend. */
