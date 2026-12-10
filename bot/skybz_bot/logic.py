@@ -20,7 +20,10 @@ SETTINGS = {
     "lossCooldownMinutes": ("number", "Cooldown after a loss (minutes)", False),
     "productCooldownMinutes": ("number", "Cooldown after any flip (minutes)", False),
     "repriceIntervalSeconds": ("number", "Min seconds between reprices", False),
-    "maxReprices": ("int", "Max reprices per order", False),
+    "maxReprices": ("int", "Max re-bids per order (0: no cap)", False),
+    "useFlipOrder": ("bool", "Use Flip Order on filled buy orders", False),
+    "maxPerProduct": ("int", "Batches open per product", True),
+    "maxOrderItems": ("number", "Largest order (items)", False),
     "maxNewPerUpdate": ("int", "New flips per market update", False),
 }
 
@@ -28,6 +31,7 @@ SETTINGS = {
 NOTICE_EVENTS = {
     "opened": "opened",
     "filled": "fills",
+    "flipped": "fills",
     "sold": "sold",
     "stopLoss": "stoploss",
     "control": "control",
@@ -44,6 +48,12 @@ def parse_value(kind, raw):
     """Reads a typed value: coins ('10m', '2.5b'), percent ('2%', '2' or '0.02'), int or number. Raises ValueError
     with a plain message."""
     t = (raw or "").strip().lower()
+    if kind == "bool":
+        if t in ("on", "true", "yes", "1"):
+            return True
+        if t in ("off", "false", "no", "0"):
+            return False
+        raise ValueError("use `on` or `off`")
     if kind == "coins":
         v = fmt.parse_coins(t)
         if v is None or v < 0:
@@ -75,6 +85,8 @@ def parse_value(kind, raw):
 def format_value(kind, v):
     if v is None:
         return "—"
+    if kind == "bool":
+        return "on" if v else "off"
     if kind == "coins":
         return fmt.coins(v)
     if kind == "pct":

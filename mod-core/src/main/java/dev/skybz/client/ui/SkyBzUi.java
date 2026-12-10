@@ -975,6 +975,7 @@ public final class SkyBzUi {
         PCT,
         INT,
         NUM,
+        BOOL,
         LIST
     }
 
@@ -994,7 +995,10 @@ public final class SkyBzUi {
             new Field("maxBuyHours", "Give up buying after h", Kind.NUM, "Cancel a buy order that hasn't filled by then"),
             new Field("maxSellHours", "Cut the price after h", Kind.NUM, "Then the sell offer may go down to the stop-loss price"),
             new Field("repriceIntervalSeconds", "Re-bid at most every s", Kind.NUM, "How soon it answers being outbid"),
-            new Field("maxReprices", "Max re-bids per order", Kind.INT, "Then it waits instead of chasing"),
+            new Field("maxReprices", "Max re-bids per order", Kind.INT, "0: no cap, re-bid while the margin holds"),
+            new Field("useFlipOrder", "Use Flip Order", Kind.BOOL, "on: filled buy orders become sell offers, no claiming"),
+            new Field("maxPerProduct", "Batches per product", Kind.INT, "Buy again while earlier batches still sell"),
+            new Field("maxOrderItems", "Largest order (items)", Kind.NUM, "Part-filled cancels are claimed (~2,240 fit)"),
             new Field("lossCooldownMinutes", "Cool-down after a loss min", Kind.NUM, "Before trading that product again"),
             new Field("productCooldownMinutes", "Cool-down after a flip min", Kind.NUM, "Before the same product again"),
             new Field("whitelist", "Only these products", Kind.LIST, "Product ids, comma separated (empty: all)"),
@@ -1009,6 +1013,7 @@ public final class SkyBzUi {
             case PCT -> trim(v.getAsDouble() * 100);
             case INT -> String.valueOf(v.getAsLong());
             case NUM -> trim(v.getAsDouble());
+            case BOOL -> v.getAsBoolean() ? "on" : "off";
             case LIST -> {
                 List<String> out = new ArrayList<>();
                 if (v.isJsonArray()) {
@@ -1039,6 +1044,11 @@ public final class SkyBzUi {
                 case PCT -> new JsonPrimitive(Double.parseDouble(s.replace("%", "")) / 100.0);
                 case INT -> new JsonPrimitive(Long.parseLong(s));
                 case NUM -> new JsonPrimitive(Double.parseDouble(s));
+                case BOOL -> switch (s.toLowerCase(Locale.ROOT)) {
+                    case "on", "true", "yes", "1" -> new JsonPrimitive(true);
+                    case "off", "false", "no", "0" -> new JsonPrimitive(false);
+                    default -> null;
+                };
                 case LIST -> {
                     JsonArray a = new JsonArray();
                     for (String part : s.split(",")) {
