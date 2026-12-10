@@ -109,6 +109,12 @@ pub struct Flip {
     pub insta_pending: bool,
     /// The operator cancelled buying; whatever was bought is still sold.
     pub stop_buying: bool,
+    /// Hypixel refused Flip Order on the filled buy order: claim the items and list them instead.
+    #[serde(default)]
+    pub flip_failed: bool,
+    /// A claim brought nothing (inventory full): don't claim again before this.
+    #[serde(default)]
+    pub claim_wait_until: i64,
 }
 
 impl Flip {
@@ -180,6 +186,16 @@ pub enum Action {
         product_id: String,
         side: Side,
     },
+    /// Hypixel's Flip Order: turns a filled buy order's unclaimed items straight into a sell offer at `price`,
+    /// without claiming them (no inventory space needed, one action instead of claim + list).
+    FlipOrder {
+        flip_id: String,
+        order_id: String,
+        sell_order_id: String,
+        product_id: String,
+        price: f64,
+        amount: i64,
+    },
     /// Sell items straight into the buy orders (stop-loss).
     InstaSell {
         flip_id: String,
@@ -220,6 +236,13 @@ pub enum Event {
         order_id: String,
         amount: i64,
     },
+    /// The filled buy order became sell offer `sell_order_id`.
+    Flipped {
+        flip_id: String,
+        order_id: String,
+        sell_order_id: String,
+        price: f64,
+    },
     /// `coins` after tax. `amount` may be less than asked if the book was thin.
     InstaSold {
         flip_id: String,
@@ -232,6 +255,19 @@ pub enum Event {
     },
 }
 
+impl Action {
+    pub fn flip_id(&self) -> &str {
+        match self {
+            Action::Place { flip_id, .. }
+            | Action::Reprice { flip_id, .. }
+            | Action::Cancel { flip_id, .. }
+            | Action::Claim { flip_id, .. }
+            | Action::FlipOrder { flip_id, .. }
+            | Action::InstaSell { flip_id, .. } => flip_id,
+        }
+    }
+}
+
 impl Event {
     pub fn flip_id(&self) -> &str {
         match self {
@@ -241,6 +277,7 @@ impl Event {
             | Event::Repriced { flip_id, .. }
             | Event::Cancelled { flip_id, .. }
             | Event::Claimed { flip_id, .. }
+            | Event::Flipped { flip_id, .. }
             | Event::InstaSold { flip_id, .. }
             | Event::InstaSellFailed { flip_id, .. } => flip_id,
         }

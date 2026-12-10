@@ -46,6 +46,9 @@ pub struct Command {
     pub game_filled: Option<i64>,
     /// Most coins this command may spend (buy orders), for the executor's own check.
     pub max_coins: Option<f64>,
+    /// flip: our id for the sell offer Flip Order creates.
+    #[serde(default)]
+    pub new_order_id: Option<String>,
     pub issued_at: i64,
 }
 
@@ -214,6 +217,7 @@ impl LiveExchange {
             amount: None,
             game_filled: None,
             max_coins: None,
+            new_order_id: None,
             issued_at: now,
         };
         let c = match a {
@@ -259,6 +263,24 @@ impl LiveExchange {
                     ..blank
                 }
             }
+            Action::FlipOrder { order_id, sell_order_id, price, .. } => {
+                let Some(o) = order(order_id) else { return };
+                let b = base(order_id);
+                // The sell offer is for what the in-game buy order still holds; counted from 0.
+                self.state.bases.insert(sell_order_id.clone(), 0);
+                self.dirty = true;
+                Command {
+                    kind: "flip".into(),
+                    order_id: Some(order_id.clone()),
+                    side: Some(Side::Buy),
+                    price: Some(o.price),
+                    new_price: Some(*price),
+                    amount: Some(o.amount - b),
+                    game_filled: Some(o.filled - b),
+                    new_order_id: Some(sell_order_id.clone()),
+                    ..blank
+                }
+            }
             Action::InstaSell { amount, .. } => Command { kind: "instaSell".into(), amount: Some(*amount), ..blank },
         };
         self.push(c);
@@ -285,6 +307,7 @@ impl LiveExchange {
                 amount: None,
                 game_filled: None,
                 max_coins: None,
+                new_order_id: None,
                 issued_at: now,
             });
         }
@@ -373,6 +396,12 @@ impl LiveExchange {
                 out.push(Event::Rejected { flip_id: fid, order_id: oid, reason: r.reason.clone().unwrap_or_else(|| "refused in game".into()) })
             }
             ("place", "done") => out.push(Event::Placed { flip_id: fid, order_id: oid }),
+            ("flip", "done") => out.push(Event::Flipped {
+                flip_id: fid,
+                order_id: oid,
+                sell_order_id: c.new_order_id.clone().unwrap_or_default(),
+                price: c.new_price.unwrap_or(o.price),
+            }),
             ("reprice", "done") => {
                 // The new in-game order is for what was left: base = our amount minus its amount.
                 let base = match r.placed {
@@ -526,16 +555,7 @@ mod tests {
     fn round(m: &mut Manager, x: &mut LiveExchange, now: i64, answer: &mut dyn FnMut(&Command) -> ExecResult) -> Vec<Command> {
         let acts = m.tick(now, &snap(), &[opp()], 1e9);
         for a in &acts {
-            let f = m
-                .flip(match a {
-                    Action::Place { flip_id, .. }
-                    | Action::Reprice { flip_id, .. }
-                    | Action::Cancel { flip_id, .. }
-                    | Action::Claim { flip_id, .. }
-                    | Action::InstaSell { flip_id, .. } => flip_id,
-                })
-                .unwrap()
-                .clone();
+            let f = m.flip(a.flip_id()).unwrap().clone();
             x.enqueue(a, &f, "Enchanted Diamond", now);
         }
         x.maybe_sync(now, false);
@@ -566,19 +586,28 @@ mod tests {
         assert!(sent[0].max_coins.unwrap() > 0.0);
         let f = m.open_flips().next().unwrap().clone();
         assert_eq!(f.buy.state, OrderState::Open);
-        // A claim reveals 1000 filled items the backend had not seen yet: fills are counted before the claim.
-        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 1 }, 1);
-        let sent = round(&mut m, &mut x, 2, &mut |c| ExecResult { claimed: Some(1000), filled: Some(1000), ..ok(c.seq) });
-        assert_eq!(sent[0].kind, "claim");
+        // A sync shows the buy order completely filled.
+        let n = f.buy.amount;
+        let sync = SyncReport {
+            orders: vec![GameOrder { side: Side::Buy, name: "Enchanted Diamond".into(), price: f.buy.price, amount: n, filled: n }],
+            purse: None,
+        };
+        let mut evs = Vec::new();
+        x.reconcile(&sync, &[&f], &mut evs, &mut Vec::new());
+        for ev in evs {
+            m.on_event(ev, 1);
+        }
+        // Flip Order turns it into a sell offer: nothing is claimed into the inventory.
+        let sent = round(&mut m, &mut x, 2, &mut |c| ok(c.seq));
+        assert_eq!(sent[0].kind, "flip");
+        assert_eq!(sent[0].amount, Some(n));
+        assert!(sent[0].new_price.unwrap() > f.buy.price);
         let f = m.open_flips().next().unwrap().clone();
-        assert_eq!((f.bought_items, f.held), (1000, 1000));
-        // List them; the sell offer fills; claim the coins; the flip closes.
-        let sent = round(&mut m, &mut x, 3, &mut |c| ok(c.seq));
-        assert_eq!((sent[0].kind.as_str(), sent[0].side), ("place", Some(Side::Sell)));
+        assert_eq!((f.held, f.bought_items, f.sells.len(), f.sells[0].state), (0, n, 1, OrderState::Open));
         // A sync reads "Filled: 1000/1000" in Manage Orders.
         let f = m.open_flips().next().unwrap().clone();
         let sync = SyncReport {
-            orders: vec![GameOrder { side: Side::Sell, name: "Enchanted Diamond".into(), price: f.sells[0].price, amount: 1000, filled: 1000 }],
+            orders: vec![GameOrder { side: Side::Sell, name: "Enchanted Diamond".into(), price: f.sells[0].price, amount: n, filled: n }],
             purse: None,
         };
         let mut evs = Vec::new();
@@ -587,11 +616,11 @@ mod tests {
         for ev in evs {
             m.on_event(ev, 4);
         }
-        let sent = round(&mut m, &mut x, 5, &mut |c| ExecResult { claimed: Some(1000), ..ok(c.seq) });
+        let sent = round(&mut m, &mut x, 5, &mut |c| ExecResult { claimed: Some(n), ..ok(c.seq) });
         assert_eq!((sent[0].kind.as_str(), sent[0].side), ("claim", Some(Side::Sell)));
         let _ = round(&mut m, &mut x, 6, &mut |c| ok(c.seq));
-        assert_eq!(m.open_flips().count(), 0, "{:?}", m.open_flips().collect::<Vec<_>>());
-        let done = m.recent_closed().next().unwrap();
+        // The batch is done (the product's next batch may already be buying).
+        let done = m.flip(&f.id).unwrap();
         assert_eq!(done.state, FlipState::Done);
         assert!(done.realized() > 0.0);
     }

@@ -35,13 +35,7 @@ pub struct Engine {
 }
 
 fn action_flip_id(a: &Action) -> &str {
-    match a {
-        Action::Place { flip_id, .. }
-        | Action::Reprice { flip_id, .. }
-        | Action::Cancel { flip_id, .. }
-        | Action::Claim { flip_id, .. }
-        | Action::InstaSell { flip_id, .. } => flip_id,
-    }
+    a.flip_id()
 }
 
 pub struct Orders {
