@@ -1,0 +1,10 @@
+# Build context for backend-rs/Dockerfile (the repository root): only what the backend build needs.
+**/target
+**/build
+**/.gradle
+**/.venv
+**/node_modules
+.git
+.claude
+.env
+*.log

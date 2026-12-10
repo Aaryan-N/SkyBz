@@ -1,6 +1,7 @@
-# Local stack: PostgreSQL + the SkyBz backend (+ the Discord bot when DISCORD_TOKEN is set).
-# Usage:  cp .env.example .env && docker compose up -d
-# During development you can run only the database:  docker compose up -d postgres  (then cargo run in backend-rs)
+# The SkyBz stack: PostgreSQL, the backend (dashboard and API on http://127.0.0.1:8090) and the Discord bot.
+# Usage:  cp .env.example .env  (fill it in), then  docker compose up -d --build
+# The bot stays stopped until DISCORD_TOKEN and BOT_OWNER_ID are set in .env.
+# Everything listens on 127.0.0.1 only.
 x-logging: &logging
   driver: json-file
   options:
@@ -16,7 +17,7 @@ services:
       POSTGRES_DB: skybz
       POSTGRES_USER: ${DATABASE_USER:-skybz}
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?set DATABASE_PASSWORD in .env}
-    # Loopback only: the database is never exposed to the network.
+    # Loopback only, for tools (psql, backups); the backend reaches it inside the compose network.
     ports:
       - "127.0.0.1:${SKYBZ_DB_PORT:-5433}:5432"
     volumes:
@@ -28,5 +29,42 @@ services:
       retries: 20
     restart: unless-stopped
 
+  backend:
+    build:
+      context: .
+      dockerfile: backend-rs/Dockerfile
+    image: skybz-backend
+    logging: *logging
+    env_file: .env
+    environment:
+      # Inside the container; the published port below is loopback only.
+      BIND_HOST: 0.0.0.0
+      PORT: "8090"
+      DATABASE_ENABLED: "true"
+      DATABASE_URL: postgresql://postgres:5432/skybz
+    ports:
+      - "127.0.0.1:${SKYBZ_PORT:-8090}:8090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  bot:
+    build: ./bot
+    image: skybz-bot
+    logging: *logging
+    env_file: .env
+    environment:
+      BOT_BACKEND_URL: http://backend:8090
+      BOT_DATA_DIR: /data
+    volumes:
+      - botdata:/data
+    depends_on:
+      backend:
+        condition: service_healthy
+    # The bot exits with 0 when it isn't configured, which leaves it stopped.
+    restart: on-failure
+
 volumes:
   pgdata:
+  botdata:

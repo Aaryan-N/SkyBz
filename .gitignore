@@ -34,3 +34,6 @@ data/
 __pycache__/
 *.pyc
 .venv/
+
+# Database dumps
+backups/

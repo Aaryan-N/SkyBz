@@ -18,11 +18,26 @@ bot/             Python Discord bot: remote control, alerts, profit
 docs/            SCORING.md (how flips are scored), ORDERS.md (the order manager)
 ```
 
+## Running it
+
+Everything runs in Docker: PostgreSQL, the backend (dashboard and API on <http://127.0.0.1:8090>) and the Discord bot.
+
+```bash
+cp .env.example .env              # then fill it in: DATABASE_PASSWORD, ADMIN_TOKEN, and the bot's settings
+docker compose up -d --build      # start (or update after a code change)
+docker compose logs -f backend    # the backend's log
+docker compose down               # stop (the data stays in the pgdata volume)
+```
+
+The bot stays stopped until `DISCORD_TOKEN` and `BOT_OWNER_ID` are set. Everything listens on 127.0.0.1 only;
+Postgres is on `localhost:5433` for tools. Backup:
+`docker compose exec -T postgres pg_dump -U skybz -Fc skybz > backups/skybz.dump` (`backups/` is gitignored).
+
 ## Development
 
 ```bash
-docker compose up -d postgres                  # the database (localhost:5433)
-cd backend-rs && cargo run                     # the backend (http://127.0.0.1:8090/health); reads ../.env values from the environment
+docker compose up -d postgres                  # only the database (localhost:5433), then run the backend yourself:
+docker compose stop backend && cd backend-rs && cargo run   # the backend (http://127.0.0.1:8090/health); reads ../.env
 ./gradlew -Pskybz.skipMod=true build           # shared + client core with tests (no Minecraft download)
 ./gradlew build                                # everything, including the mod jar
 ./gradlew spotlessApply                        # Java formatting
