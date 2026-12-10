@@ -62,6 +62,31 @@ async fn require_admin(State(s): State<Arc<AppState>>, req: Request, next: Next)
     }
 }
 
+// The dashboard: static files built into the binary. They hold no secrets; the admin token is typed into the page
+// and kept in the browser's local storage.
+const DASH_HTML: &str = include_str!("../../dashboard/index.html");
+const DASH_JS: &str = include_str!("../../dashboard/app.js");
+const DASH_CSS: &str = include_str!("../../dashboard/style.css");
+const DASH_ICON: &str = include_str!("../../dashboard/favicon.svg");
+
+fn static_file(body: &'static str, content_type: &'static str) -> Response {
+    (
+        [
+            (axum::http::header::CONTENT_TYPE, content_type),
+            (axum::http::header::CACHE_CONTROL, "no-cache"),
+            (axum::http::header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            (axum::http::header::X_FRAME_OPTIONS, "DENY"),
+            (axum::http::header::REFERRER_POLICY, "no-referrer"),
+            (
+                axum::http::header::CONTENT_SECURITY_POLICY,
+                "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            ),
+        ],
+        body,
+    )
+        .into_response()
+}
+
 pub fn router(state: Arc<AppState>) -> Router {
     let api = Router::new()
         .route("/flips", get(flips))
@@ -75,8 +100,17 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/profit", get(profit))
         .route("/notices", get(notices))
         .route("/audit", get(audit))
+        .route("/logs", get(logs))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
-    Router::new().route("/health", get(health)).route("/ready", get(ready)).nest("/api/v1", api).with_state(state)
+    Router::new()
+        .route("/health", get(health))
+        .route("/ready", get(ready))
+        .route("/", get(|| async { static_file(DASH_HTML, "text/html; charset=utf-8") }))
+        .route("/app.js", get(|| async { static_file(DASH_JS, "text/javascript; charset=utf-8") }))
+        .route("/style.css", get(|| async { static_file(DASH_CSS, "text/css; charset=utf-8") }))
+        .route("/favicon.svg", get(|| async { static_file(DASH_ICON, "image/svg+xml") }))
+        .nest("/api/v1", api)
+        .with_state(state)
 }
 
 async fn health(State(s): State<Arc<AppState>>) -> Response {
@@ -117,7 +151,7 @@ struct FlipsQuery {
 
 async fn flips(State(s): State<Arc<AppState>>, Query(q): Query<FlipsQuery>) -> Response {
     let all = q.all.unwrap_or(false);
-    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let limit = q.limit.unwrap_or(50).clamp(1, 5000);
     let f = s.market.flips();
     let list: Vec<_> = f.iter().filter(|o| all || o.eligible).take(limit).collect();
     Json(serde_json::json!({ "lastUpdated": s.market.snapshot().last_updated, "flips": list })).into_response()
@@ -282,6 +316,18 @@ async fn audit(State(s): State<Arc<AppState>>, Query(q): Query<LimitQuery>) -> R
         Ok(v) => Json(serde_json::json!({"entries": v})).into_response(),
         Err(m) => error(StatusCode::SERVICE_UNAVAILABLE, &m),
     }
+}
+
+#[derive(Deserialize)]
+struct LogsQuery {
+    since: Option<u64>,
+    level: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn logs(Query(q): Query<LogsQuery>) -> Response {
+    let (lines, last) = crate::log::recent(q.since.unwrap_or(0), q.level.as_deref(), q.limit.unwrap_or(300).clamp(1, 2000));
+    Json(serde_json::json!({"lines": lines, "last": last})).into_response()
 }
 
 #[cfg(test)]

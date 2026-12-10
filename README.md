@@ -32,6 +32,23 @@ cd backend-rs && cargo fmt && cargo test       # Rust formatting and tests
 Windows: Rust needs the Visual Studio C++ Build Tools (`winget install Microsoft.VisualStudio.2022.BuildTools`
 with the C++ workload).
 
+## Dashboard
+
+Open <http://127.0.0.1:8090/> while the backend runs and sign in with the `ADMIN_TOKEN` from `.env` (kept in that
+browser only), plus a name for the audit log. It is built into the backend: no separate install.
+
+| Page | What it shows |
+|---|---|
+| Overview | Start / Pause / Stop / **Kill switch**, equity, purse, committed coins, slots, profit, win rate, the equity chart, open flips and live activity |
+| Flips | Every scored product: filter, sort by any column, risk flags; click one for its order book, history, full flip breakdown, warnings and black/whitelist buttons |
+| Orders | Open flips with buy and sell progress, reprices, expected profit, and Stop buying |
+| History | Finished flips: items, average buy and sell, profit against what was expected, time taken |
+| Profit | Profit for 24 h / 7 d / 30 d / all time, profit per day, and equity over 7 days (each with a table view) |
+| Config | Every risk setting with help text (`10m`, `2%`...), the blacklist and the whitelist. Raising the budget, caps or order count asks to confirm |
+| Logs | The backend's log (level and text filter), the activity feed, and the audit log with what each change changed |
+
+It refreshes every 5 seconds. Like the API, it listens on 127.0.0.1 only by default.
+
 ## Discord bot
 
 The bot is SkyBz's remote control. It answers **only you** (`BOT_OWNER_ID`) and anyone on `BOT_ALLOWED_USER_IDS`;

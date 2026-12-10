@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SkyBz</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<div class="app" id="app" hidden>
+  <header class="top">
+    <div class="brand"><img src="/favicon.svg" alt="" width="20" height="20"><b>SKYBZ</b><span class="crumb" id="crumb">/ Overview</span></div>
+    <div class="top-right">
+      <span class="pill" id="conn">connecting…</span>
+      <span class="pill" id="mode-pill">—</span>
+      <button class="ghost" data-action="logout" title="Forget the admin token in this browser">Sign out</button>
+    </div>
+  </header>
+  <nav class="side" id="nav">
+    <a href="#overview" data-view="overview">Overview</a>
+    <a href="#flips" data-view="flips">Flips <span class="count" id="nav-flips"></span></a>
+    <a href="#orders" data-view="orders">Orders <span class="count" id="nav-orders"></span></a>
+    <a href="#history" data-view="history">History</a>
+    <a href="#profit" data-view="profit">Profit</a>
+    <a href="#config" data-view="config">Config</a>
+    <a href="#logs" data-view="logs">Logs</a>
+  </nav>
+  <main class="main" id="main"></main>
+  <footer class="status" id="status-bar"><span id="status-left">—</span><span id="status-right" class="paper">PAPER TRADING</span></footer>
+</div>
+
+<div class="login" id="login" hidden>
+  <form class="card login-card" id="login-form">
+    <h1><img src="/favicon.svg" alt="" width="24" height="24"> SkyBz</h1>
+    <p class="muted">Enter the backend's <code>ADMIN_TOKEN</code> (from <code>.env</code>). It is kept in this browser only.</p>
+    <label>Admin token <input type="password" id="login-token" autocomplete="current-password" required minlength="16"></label>
+    <label>Your name, for the audit log <input type="text" id="login-name" maxlength="60" placeholder="dashboard"></label>
+    <p class="error" id="login-error" hidden></p>
+    <button type="submit" class="primary">Sign in</button>
+  </form>
+</div>
+
+<dialog id="confirm" class="card">
+  <form method="dialog" id="confirm-form">
+    <h2 id="confirm-title">Confirm</h2>
+    <div id="confirm-body"></div>
+    <label id="confirm-reason-row" hidden>Reason (kept in the audit log) <input type="text" id="confirm-reason" maxlength="200"></label>
+    <div class="row end">
+      <button value="cancel" class="ghost">Cancel</button>
+      <button value="ok" id="confirm-ok" class="danger">Confirm</button>
+    </div>
+  </form>
+</dialog>
+
+<aside class="drawer" id="drawer" hidden aria-label="Product detail"></aside>
+<div class="tooltip" id="tooltip" hidden></div>
+<div class="toast" id="toast" hidden></div>
+</body>
+</html>

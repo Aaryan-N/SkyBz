@@ -4,7 +4,9 @@
 //! switches to one JSON object per line.
 
 use once_cell::sync::Lazy;
+use parking_lot::Mutex;
 use regex::Regex;
+use std::collections::VecDeque;
 use std::fmt;
 use tracing::{Event, Subscriber};
 use tracing_subscriber::fmt::format::Writer;
@@ -89,12 +91,76 @@ pub fn filter_spec(env: impl Fn(&str) -> Option<String>) -> String {
     filter
 }
 
+/// One log line kept in memory for the dashboard's log view.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct LogLine {
+    pub seq: u64,
+    pub at: i64,
+    pub level: &'static str,
+    pub category: String,
+    pub message: String,
+}
+
+const RECENT_KEPT: usize = 2000;
+static RECENT: Lazy<Mutex<(u64, VecDeque<LogLine>)>> = Lazy::new(|| Mutex::new((0, VecDeque::new())));
+
+/// The last log lines after `since`, oldest first, optionally only `min_level` and above (ERROR, WARN, INFO, DEBUG).
+pub fn recent(since: u64, min_level: Option<&str>, limit: usize) -> (Vec<LogLine>, u64) {
+    let rank = |l: &str| match l {
+        "ERROR" => 0,
+        "WARN" => 1,
+        "INFO" => 2,
+        "DEBUG" => 3,
+        _ => 4,
+    };
+    let max = min_level.map(|l| rank(&l.to_uppercase())).unwrap_or(4);
+    let g = RECENT.lock();
+    let lines: Vec<LogLine> = g.1.iter().filter(|l| l.seq > since && rank(l.level) <= max).cloned().collect();
+    let skip = lines.len().saturating_sub(limit);
+    (lines.into_iter().skip(skip).collect(), g.0)
+}
+
+/// Keeps recent log lines (after the level filter) for the dashboard.
+struct RecentLayer;
+
+impl<S: Subscriber> tracing_subscriber::Layer<S> for RecentLayer {
+    fn on_event(&self, event: &Event<'_>, _ctx: tracing_subscriber::layer::Context<'_, S>) {
+        let meta = event.metadata();
+        let mut msg = String::new();
+        event.record(&mut MessageVisitor(&mut msg));
+        let target = meta.target();
+        let level = match *meta.level() {
+            tracing::Level::ERROR => "ERROR",
+            tracing::Level::WARN => "WARN",
+            tracing::Level::INFO => "INFO",
+            tracing::Level::DEBUG => "DEBUG",
+            tracing::Level::TRACE => "TRACE",
+        };
+        let line = LogLine {
+            seq: 0,
+            at: crate::util::now_ms(),
+            level,
+            category: target.rsplit("::").next().unwrap_or(target).to_string(),
+            message: sanitize(&msg),
+        };
+        let mut g = RECENT.lock();
+        g.0 += 1;
+        let seq = g.0;
+        g.1.push_back(LogLine { seq, ..line });
+        while g.1.len() > RECENT_KEPT {
+            g.1.pop_front();
+        }
+    }
+}
+
 pub fn init() {
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
     let json = std::env::var("LOG_FORMAT").map(|f| f.eq_ignore_ascii_case("json")).unwrap_or(false);
-    let _ = tracing_subscriber::fmt()
-        .with_env_filter(tracing_subscriber::EnvFilter::new(filter_spec(|k| std::env::var(k).ok())))
-        .event_format(LineFormat { json })
-        .with_writer(std::io::stdout)
+    let _ = tracing_subscriber::registry()
+        .with(tracing_subscriber::EnvFilter::new(filter_spec(|k| std::env::var(k).ok())))
+        .with(tracing_subscriber::fmt::layer().event_format(LineFormat { json }).with_writer(std::io::stdout))
+        .with(RecentLayer)
         .try_init();
 }
 
