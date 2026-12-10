@@ -161,7 +161,8 @@ pub type Note = (&'static str, String);
 
 impl LiveExchange {
     pub fn new(state: LiveState) -> LiveExchange {
-        LiveExchange { state, next_seq: 1, ..LiveExchange::default() }
+        // Numbers never repeat across restarts: the mod remembers recent answers by number.
+        LiveExchange { state, next_seq: crate::util::now_ms().max(1) as u64, ..LiveExchange::default() }
     }
 
     /// The executor is connected, in SkyBlock, switched on, and there is no fault.
@@ -630,6 +631,12 @@ pub fn names_match(name: &str, product_id: &str) -> bool {
 }
 
 pub fn pretty(id: &str) -> String {
+    // Hypixel's item list has no shards or essences; the game names them "Bonzo Shard", "Forest Essence".
+    for prefix in ["SHARD_", "ESSENCE_"] {
+        if let Some(rest) = id.strip_prefix(prefix) {
+            return format!("{} {}", pretty(rest), pretty(prefix.trim_end_matches('_')));
+        }
+    }
     id.replace(':', "_")
         .split('_')
         .filter(|w| !w.is_empty())
@@ -809,6 +816,20 @@ mod tests {
         let f = m.open_flips().next().unwrap().clone();
         assert_eq!(f.buy.state, OrderState::Open);
         (m, x, f)
+    }
+
+    #[test]
+    fn shards_and_essences_are_named_as_in_game() {
+        assert_eq!(pretty("SHARD_BONZO"), "Bonzo Shard");
+        assert_eq!(pretty("SHARD_SEA_ARCHER"), "Sea Archer Shard");
+        assert_eq!(pretty("ESSENCE_FOREST"), "Forest Essence");
+        assert_eq!(pretty("ENCHANTED_DIAMOND"), "Enchanted Diamond");
+    }
+
+    #[test]
+    fn command_numbers_do_not_start_again_after_a_restart() {
+        let a = LiveExchange::new(LiveState::default());
+        assert!(a.next_seq > 1_000_000_000_000, "numbered from the clock, not from 1");
     }
 
     #[test]
