@@ -9,6 +9,8 @@ import tempfile
 EVENTS = {
     "opened": "New flips opened",
     "fills": "Buy orders filled",
+    "actions": "Every executor action (placed, re-bid, cancelled, claimed)",
+    "staff": "Staff checks and rest-cycle breaks",
     "sold": "Flips sold, with profit",
     "stoploss": "Stop-losses",
     "flips": "Big flips spotted (batched)",
@@ -19,7 +21,7 @@ EVENTS = {
 }
 
 # Quiet by default: openings and spotted flips are chatty, so they are opt-in.
-DEFAULT_EVENTS = ["fills", "sold", "stoploss", "control", "health", "alerts", "digest"]
+DEFAULT_EVENTS = ["fills", "sold", "stoploss", "control", "health", "alerts", "digest", "staff"]
 
 GUILD_DEFAULTS = {
     "feed_channel": None,
@@ -28,7 +30,7 @@ GUILD_DEFAULTS = {
     "digest_hour": 0,
 }
 
-DM_DEFAULTS = {"enabled": False, "events": ["stoploss", "control", "health", "alerts"]}
+DM_DEFAULTS = {"enabled": False, "events": ["stoploss", "control", "health", "alerts", "staff"]}
 
 
 class Store:

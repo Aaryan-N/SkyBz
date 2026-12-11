@@ -71,6 +71,13 @@ pub struct RiskConfig {
     pub max_new_per_update: u32,
     /// Coins placed in buy orders per day (Hypixel's limit is 15B, reset at 00:00 GMT).
     pub daily_buy_cap: f64,
+    /// Turn filled buy orders into sell offers with Hypixel's Flip Order instead of claiming and relisting.
+    pub use_flip_order: bool,
+    /// Positions open at once in one product: a new buy order can go up while earlier batches are still selling.
+    pub max_per_product: u32,
+    /// Largest buy order, in items. Partly filled orders that are cancelled must be claimed into the inventory
+    /// (about 2,240 items of a 64-stack item fit), so smaller orders mean fewer claim trips.
+    pub max_order_items: f64,
 }
 
 impl Default for RiskConfig {
@@ -91,22 +98,26 @@ impl Default for RiskConfig {
             max_buy_hours: 6.0,
             max_sell_hours: 24.0,
             reprice_interval_seconds: 20.0,
-            max_reprices: 50,
+            max_reprices: 0,
             max_new_per_update: 2,
             daily_buy_cap: 15_000_000_000.0,
+            use_flip_order: true,
+            max_per_product: 2,
+            max_order_items: 71_680.0,
         }
     }
 }
 
 impl RiskConfig {
     /// The starting limits for live trading: small and slow on purpose. Real coins are at stake, the executor is new
-    /// and every action is a click in Hypixel's menus. At most 10M in play, 3 orders, one new flip per update, wider
-    /// margins, a tighter stop-loss and fewer, slower reprices. Raise them from the dashboard once fills look right.
+    /// and every action is a click in Hypixel's menus. At most 20M in play over 6 order slots (a position uses one
+    /// slot buying and one selling), one new position per update, wider margins, a tighter stop-loss, re-bids at
+    /// most once a minute, and orders small enough to claim by hand. Raise them once fills look right.
     pub fn live_default() -> RiskConfig {
         RiskConfig {
-            budget_cap: 10_000_000.0,
-            per_item_cap: 2_500_000.0,
-            max_open_orders: 3,
+            budget_cap: 20_000_000.0,
+            per_item_cap: 4_000_000.0,
+            max_open_orders: 6,
             whitelist: Vec::new(),
             blacklist: Vec::new(),
             min_items_per_hour: 60.0,
@@ -119,9 +130,12 @@ impl RiskConfig {
             max_buy_hours: 3.0,
             max_sell_hours: 12.0,
             reprice_interval_seconds: 60.0,
-            max_reprices: 10,
+            max_reprices: 0,
             max_new_per_update: 1,
-            daily_buy_cap: 50_000_000.0,
+            daily_buy_cap: 100_000_000.0,
+            use_flip_order: true,
+            max_per_product: 2,
+            max_order_items: 4_480.0,
         }
     }
 
@@ -146,6 +160,12 @@ impl RiskConfig {
         }
         if self.max_open_orders == 0 || self.max_open_orders > 28 {
             p.push("maxOpenOrders must be 1 to 28".into());
+        }
+        if self.max_per_product == 0 || self.max_per_product > 14 {
+            p.push("maxPerProduct must be 1 to 14".into());
+        }
+        if !(self.max_order_items >= 1.0 && self.max_order_items <= 71_680.0) {
+            p.push("maxOrderItems must be 1 to 71,680 (Hypixel's largest order)".into());
         }
         if !(0.01..=0.9).contains(&self.stop_loss_pct) {
             p.push("stopLossPct must be between 0.01 and 0.9".into());
@@ -193,7 +213,8 @@ mod tests {
         assert!(RiskConfig::default().validate().is_empty());
         let live = RiskConfig::live_default();
         assert!(live.validate().is_empty());
-        assert!(live.budget_cap <= 10_000_000.0 && live.max_open_orders <= 3 && live.daily_buy_cap <= 50_000_000.0);
+        assert!(live.budget_cap <= 20_000_000.0 && live.max_open_orders <= 6 && live.daily_buy_cap <= 100_000_000.0);
+        assert!(live.max_order_items <= 4_480.0 && live.use_flip_order);
         let c = Control::default();
         assert!(c.dry_run);
         assert_eq!(c.mode, RunMode::Stopped);

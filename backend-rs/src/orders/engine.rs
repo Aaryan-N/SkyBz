@@ -5,7 +5,7 @@
 //! Without a database everything still works in memory, but nothing survives a restart, the kill switch included.
 
 use super::config::{Control, RiskConfig, RunMode};
-use super::live::{Command, ExecResult, Heartbeat, LiveExchange, LiveState};
+use super::live::{Command, ExecResult, Heartbeat, LiveExchange, LiveState, Observation};
 use super::manager::Manager;
 use super::model::{Action, Flip, Notice, OrderState, Side};
 use super::paper::PaperExchange;
@@ -35,13 +35,7 @@ pub struct Engine {
 }
 
 fn action_flip_id(a: &Action) -> &str {
-    match a {
-        Action::Place { flip_id, .. }
-        | Action::Reprice { flip_id, .. }
-        | Action::Cancel { flip_id, .. }
-        | Action::Claim { flip_id, .. }
-        | Action::InstaSell { flip_id, .. } => flip_id,
-    }
+    a.flip_id()
 }
 
 pub struct Orders {
@@ -201,6 +195,7 @@ impl Orders {
         // One command per order at a time: the manager marks each order pending until its answer comes back.
         if e.live.queued() == 0 {
             let purse = e.live.purse().unwrap_or(0.0);
+            e.manager.free_slots = e.live.heartbeat.as_ref().and_then(|(h, _)| h.free_slots);
             let actions = e.manager.tick(now, snap, opps, purse);
             for a in &actions {
                 let Some(f) = e.manager.flip(action_flip_id(a)).cloned() else { continue };
@@ -442,6 +437,8 @@ impl Orders {
                 "skyblock": hb.map(|(h, _)| h.skyblock),
                 "message": hb.and_then(|(h, _)| h.message.clone()),
                 "version": hb.map(|(h, _)| h.version.clone()),
+                "freeSlots": hb.and_then(|(h, _)| h.free_slots),
+                "stash": hb.and_then(|(h, _)| h.stash),
             },
         })
     }
@@ -545,6 +542,11 @@ impl Orders {
         for ev in events {
             e.manager.on_event(ev, now);
         }
+        // Every action carried out in game, for the feed (Flip Order has its own notice; reading orders is routine).
+        if let Some(msg) = describe_action(&c, &r) {
+            let coins = r.coins.or_else(|| c.max_coins.filter(|_| c.kind == "place"));
+            e.manager.notify(now, "action", flip.as_ref(), coins, msg);
+        }
         for (kind, msg) in notes {
             tracing::warn!(target: "EXECUTOR", "{}", msg);
             e.manager.notify(now, kind, flip.as_ref(), None, msg);
@@ -552,6 +554,43 @@ impl Orders {
         // Follow-ups (claim after a fill, list after a claim) are queued at once rather than at the next update.
         self.step(&mut e).await;
         Ok(())
+    }
+
+    /// A Bazaar message the game showed that no command caused (a fill notice, or something done by hand): applied
+    /// to the order it belongs to at once.
+    pub async fn executor_observe(&self, ob: Observation) {
+        let mut e = self.inner.lock().await;
+        if !e.live.accept(&ob) {
+            return;
+        }
+        let now = now_ms();
+        // Reported by the mod itself: a staff check, or the rest cycle logging out and back in. News in any mode.
+        if matches!(ob.kind.as_str(), "staff" | "rest") {
+            let kind = if ob.kind == "staff" { "staff" } else { "rest" };
+            tracing::warn!(target: "EXECUTOR", "{}: {}", kind, ob.name.as_deref().unwrap_or(""));
+            e.manager.notify(now, kind, None, None, ob.name.clone().unwrap_or_default());
+            return;
+        }
+        // Paper flips are not in the game: what happens there is not about them.
+        if e.manager.control.dry_run {
+            return;
+        }
+        tracing::info!(target: "EXECUTOR", "seen in game: {} {:?} {}x {}", ob.kind, ob.side, ob.amount.unwrap_or(0), ob.name.as_deref().unwrap_or(""));
+        let open: Vec<Flip> = e.manager.open_flips().cloned().collect();
+        let refs: Vec<&Flip> = open.iter().collect();
+        let mut notes = Vec::new();
+        let events = e.live.observe(&ob, &refs, &mut notes);
+        let applied = !events.is_empty();
+        for ev in events {
+            e.manager.on_event(ev, now);
+        }
+        for (kind, msg) in notes {
+            tracing::warn!(target: "EXECUTOR", "{}", msg);
+            e.manager.notify(now, kind, None, None, msg);
+        }
+        if applied {
+            self.step(&mut e).await;
+        }
     }
 
     pub async fn audit_log(&self, limit: i64) -> Result<Vec<Value>, String> {
@@ -639,4 +678,66 @@ pub fn inventory_value<'a>(flips: impl Iterator<Item = &'a Flip>, snap: &Snapsho
             f.unsold() as f64 * tax.proceeds(bid) + unclaimed_sales
         })
         .sum()
+}
+
+/// One line for the feed about a command the executor finished, or None when it is not news.
+fn describe_action(c: &Command, r: &ExecResult) -> Option<String> {
+    let name = c.name.clone().unwrap_or_default();
+    let side = if c.side == Some(Side::Sell) { "sell offer" } else { "buy order" };
+    let amount = c.amount.unwrap_or(0);
+    let price = c.price.unwrap_or(0.0);
+    match (c.kind.as_str(), r.outcome.as_str()) {
+        ("place", "done") => Some(format!(
+            "Placed {} for {}x {} at {} each ({} total)",
+            side,
+            r.placed.unwrap_or(amount),
+            name,
+            coins_text(price),
+            coins_text(price * r.placed.unwrap_or(amount) as f64)
+        )),
+        ("reprice", "done") => {
+            Some(format!("Re-bid {} for {}: {} → {} each", side, name, coins_text(price), coins_text(c.new_price.unwrap_or(price))))
+        }
+        ("reprice", "cancelled") => Some(format!("Re-bid {} for {}: the old order was cancelled, the new one was not placed", side, name)),
+        ("cancel", "done") => Some(format!("Cancelled {} for {} at {}", side, name, coins_text(price))),
+        ("claim", "done") => match r.claimed.unwrap_or(0) {
+            0 => None,
+            n if c.side == Some(Side::Sell) => Some(format!("Claimed the coins for {}x {} sold", n, name)),
+            n => Some(format!("Claimed {}x {} into the inventory", n, name)),
+        },
+        ("instaSell", "done") => Some(format!("Sold {}x {} instantly for {}", r.sold.unwrap_or(0), name, coins_text(r.coins.unwrap_or(0.0)))),
+        _ => None,
+    }
+}
+
+/// 1234567 → "1.23M", 8888.6 → "8,888.6".
+fn coins_text(v: f64) -> String {
+    let a = v.abs();
+    if a >= 1e9 {
+        format!("{:.2}B", v / 1e9)
+    } else if a >= 1e6 {
+        format!("{:.2}M", v / 1e6)
+    } else {
+        let whole = a.trunc() as u64;
+        let mut digits = whole.to_string();
+        let mut out = String::new();
+        while digits.len() > 3 {
+            let tail = digits.split_off(digits.len() - 3);
+            out = format!(",{}{}", tail, out);
+        }
+        let frac = ((a - a.trunc()) * 10.0).round() as u64;
+        format!("{}{}{}{}", if v < 0.0 { "-" } else { "" }, digits, out, if frac > 0 && frac < 10 { format!(".{}", frac) } else { String::new() })
+    }
+}
+
+#[cfg(test)]
+mod describe_tests {
+    use super::*;
+
+    #[test]
+    fn coins_read_like_the_game() {
+        assert_eq!(coins_text(8888.6), "8,888.6");
+        assert_eq!(coins_text(1_234_567.0), "1.23M");
+        assert_eq!(coins_text(250.0), "250");
+    }
 }

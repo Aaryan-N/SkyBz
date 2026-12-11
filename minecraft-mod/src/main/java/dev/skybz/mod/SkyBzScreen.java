@@ -35,7 +35,7 @@ final class SkyBzScreen extends Screen {
     }
 
     private float scale() {
-        return app.ctx.config.uiScale;
+        return SkyBzUi.autoScale(app.ctx.config.uiScale, this.width, this.height);
     }
 
     @Override

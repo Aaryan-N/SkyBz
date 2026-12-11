@@ -65,6 +65,42 @@ public record Standing(State state, double best, double gap, double beat) {
         return of(o.side(), o.price(), o.fullyFilled(), p);
     }
 
+    /**
+     * Roughly how many items are queued in front of an order at {@code price} (BtrBz's queue estimate): everything at
+     * better prices among the levels we can see, plus what sits at the same price (placed earlier, most likely), less
+     * the order's own remaining items when it is part of that level. -1 when the book does not reach that deep.
+     */
+    public static long itemsAhead(BazaarMenu.Side side, double price, long ownRemaining, Book.Product p) {
+        if (p == null) {
+            return -1;
+        }
+        boolean buy = side == BazaarMenu.Side.BUY;
+        long ahead = 0;
+        boolean reached = false;
+        for (Book.Level l : buy ? new Book.Level[] {p.bid1(), p.bid2()} : new Book.Level[] {p.ask1(), p.ask2()}) {
+            if (l == null) {
+                reached = true;
+                break;
+            }
+            double diff = buy ? l.price() - price : price - l.price();
+            if (diff > EPS) {
+                ahead += l.amount();
+            } else {
+                if (diff > -EPS) {
+                    ahead += Math.max(0, l.amount() - ownRemaining);
+                }
+                reached = true;
+                break;
+            }
+        }
+        return reached ? ahead : -1;
+    }
+
+    /** Hours until {@code items} trade at {@code perHour}; infinite when nothing trades. */
+    public static double hoursFor(long items, double perHour) {
+        return perHour <= 0 ? Double.POSITIVE_INFINITY : items / perHour;
+    }
+
     public static double round(double price) {
         return Math.round(price * 10) / 10.0;
     }

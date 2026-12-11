@@ -6,10 +6,7 @@ import unittest
 
 from skybz_bot.config import load
 
-EXPECTED = {
-    "status", "start", "pause", "stop", "kill", "resetkill", "dryrun", "resume", "flips", "product", "orders", "cancel",
-    "history", "profit", "config", "blacklist", "whitelist", "feed", "audit", "diagnostic",
-}
+EXPECTED = {"status", "market", "orders", "settings", "feed", "diagnostic", "kill"}
 
 
 class CommandsTest(unittest.TestCase):

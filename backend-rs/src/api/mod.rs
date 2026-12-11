@@ -105,6 +105,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/executor/heartbeat", post(executor_heartbeat))
         .route("/executor/next", get(executor_next))
         .route("/executor/result", post(executor_result))
+        .route("/executor/observe", post(executor_observe))
         .route_layer(middleware::from_fn_with_state(state.clone(), require_admin));
     Router::new()
         .route("/health", get(health))
@@ -330,6 +331,16 @@ async fn executor_result(State(s): State<Arc<AppState>>, Json(r): Json<crate::or
     match o.executor_result(r).await {
         Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
         Err(m) => refused(m),
+    }
+}
+
+async fn executor_observe(State(s): State<Arc<AppState>>, Json(ob): Json<crate::orders::live::Observation>) -> Response {
+    match orders_of(&s) {
+        Ok(o) => {
+            o.executor_observe(ob).await;
+            Json(serde_json::json!({"ok": true})).into_response()
+        }
+        Err(r) => r,
     }
 }
 

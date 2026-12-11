@@ -33,7 +33,7 @@ class ConfirmTest(unittest.TestCase):
 
     def test_every_setting_has_a_known_kind(self):
         for name, (kind, label, _) in logic.SETTINGS.items():
-            self.assertIn(kind, ("coins", "pct", "int", "number"), name)
+            self.assertIn(kind, ("coins", "pct", "int", "number", "bool"), name)
             self.assertLessEqual(len(label), 100)
         self.assertLessEqual(len(logic.SETTINGS), 25)  # Discord's limit on choices
 
@@ -53,6 +53,9 @@ class FeedTest(unittest.TestCase):
         self.assertEqual(logic.notice_event("stopLoss"), "stoploss")
         self.assertEqual(logic.notice_event("filled"), "fills")
         self.assertEqual(logic.notice_event("something new"), "alerts")
+        self.assertEqual(logic.notice_event("action"), "actions")
+        self.assertEqual(logic.notice_event("staff"), "staff")
+        self.assertEqual(logic.notice_event("rest"), "staff")
 
     def test_big_flips_are_posted_once_an_hour(self):
         flips = [
@@ -73,3 +76,12 @@ class FeedTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BoolSettingTest(unittest.TestCase):
+    def test_on_and_off(self):
+        self.assertIs(logic.parse_value("bool", "On"), True)
+        self.assertIs(logic.parse_value("bool", "no"), False)
+        self.assertEqual(logic.format_value("bool", True), "on")
+        with self.assertRaises(ValueError):
+            logic.parse_value("bool", "maybe")

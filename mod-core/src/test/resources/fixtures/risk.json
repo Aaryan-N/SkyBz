@@ -1,0 +1,1 @@
+{"budgetCap":10000000.0,"perItemCap":2500000.0,"maxOpenOrders":3,"whitelist":[],"blacklist":[],"minItemsPerHour":60.0,"minMargin":0.04,"maxRisk":0.2,"minOrderCoins":250000.0,"stopLossPct":0.06,"lossCooldownMinutes":180.0,"productCooldownMinutes":15.0,"maxBuyHours":3.0,"maxSellHours":12.0,"repriceIntervalSeconds":60.0,"maxReprices":10,"maxNewPerUpdate":1,"dailyBuyCap":50000000.0}

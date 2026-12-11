@@ -56,7 +56,15 @@ public final class Exec {
             String version,
             long fillHints,
             boolean busy,
-            String message) {}
+            String message,
+            Integer freeSlots,
+            Long stash) {}
+
+    /**
+     * A Bazaar message no command caused (a fill notice, or something the player did by hand), numbered per game
+     * session so the backend applies each one once. Kind: filled, cancelled, claimed, setup, flipped.
+     */
+    public record Observation(String session, long seq, String kind, String side, String name, Long amount, Double coins, Double price) {}
 
     /** The backend's answer to a heartbeat. */
     public record Status(Boolean live, String mode, Boolean killed, String fault, Integer queued) {}

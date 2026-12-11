@@ -24,22 +24,39 @@ with the caller from the `X-Operator` and `X-Source` headers.
 
 ## A flip's life
 
+Bazaar flipping is market making: a product is a running position, with our buy order at the top of the buy side
+and what it bought at the top of the sell side, re-bid whenever someone outbids them, for as long as the spread
+pays after tax. A flip is one batch of that position.
+
 1. **Open.** The ranked opportunities from the market engine are opened in order while slots, budget, purse and
-   the daily cap allow, at most `maxNewPerUpdate` per update. Each must pass the entry rules: eligible, not already
-   traded, not blacklisted, on the whitelist if there is one, not cooling down, at least `minItemsPerHour` on the
-   slower side, margin of at least `minMargin`, risk no more than `maxRisk`. Quantity is the scorer's quantity,
-   cut to the per-item cap, the remaining budget, the purse and the daily cap. Orders under `minOrderCoins` are
-   skipped.
-2. **Buying.** Outbid → reprice to one tick above the new real top, if the margin still clears `minMargin`, no more
-   than once per `repriceIntervalSeconds` and `maxReprices` times. Fills are claimed as they come. The buy order is
-   cancelled when it is older than `maxBuyHours`, when the operator cancels the flip, or when risk rises above
-   `maxRisk` before anything is bought.
-3. **Selling.** Everything bought goes on one sell offer (capped at Hypixel's 1B per offer) one tick below the real
-   best offer, never below break-even. Undercut → reprice down to break-even at most; after `maxSellHours`, down to
-   the stop-loss price.
-4. **Stop-loss.** If the best price we could list at, after tax, is more than `stopLossPct` below what we paid,
+   the daily cap allow, at most `maxNewPerUpdate` per update. Each must pass the entry rules: eligible, no buy order
+   already open on it, fewer than `maxPerProduct` batches open on it, not blacklisted, on the whitelist if there is
+   one, not cooling down, at least `minItemsPerHour` on the slower side, margin of at least `minMargin`, risk no
+   more than `maxRisk`. Quantity is the scorer's quantity, cut to `maxOrderItems`, what is left of the per-product
+   cap, the remaining budget, the purse and the daily cap. Orders under `minOrderCoins` are skipped.
+2. **Buying.** Outbid → re-bid one tick above the best buy order that isn't ours, if the margin still clears
+   `minMargin`, no more than once per `repriceIntervalSeconds` (and `maxReprices` times, if not 0: by default there
+   is no cap). A re-bid cancels the order and places a new one, so Hypixel hands over what the old one bought:
+   those items are listed at once, while the new buy order keeps going. The buy order is cancelled when it is older
+   than `maxBuyHours`, when the operator cancels the flip, or when risk rises above `maxRisk` before anything is
+   bought.
+   **Room check (live).** The executor reports free inventory slots. A re-bid, or an age/risk cancel, whose claim
+   would need more slots than are free (items ÷ 64, rounded up) waits instead (`roomWait` on the flip, one
+   "Holding the re-bid" notice); the order keeps filling and goes on to Flip Order when full. An operator Stop
+   buying goes ahead regardless. Paper flips skip the check.
+3. **Filled → Flip Order.** A completely filled buy order is turned into a sell offer with Hypixel's Flip Order
+   (`useFlipOrder`): no claiming, no inventory space, one action. If Hypixel refuses, the items are claimed and
+   listed instead. As soon as the buy order has filled, the next batch's buy order can go up on the same product.
+4. **Claiming** (cancelled part-filled orders, or without Flip Order): items are claimed into the inventory and
+   listed. A claim that brings nothing means the inventory is full: it waits a minute, and claims the rest once
+   what fitted is listed. With 0 free slots reported, buy claims wait (and the mod refuses them anyway). What
+   overflows to the stash is picked up by the mod between commands (`/pickupstash`) once enough slots are free.
+5. **Selling.** One tick below the best sell offer that isn't ours (our other batches don't count), capped at
+   Hypixel's 1B per offer, never below break-even. Undercut → re-list lower, to break-even at most; after
+   `maxSellHours`, down to the stop-loss price.
+6. **Stop-loss.** If the best price we could list at, after tax, is more than `stopLossPct` below what we paid,
    the sell offer is cancelled and the items are sold instantly into the buy orders.
-5. **Done** when everything bought is sold, or nothing was bought. After a loss the product cools down for
+7. **Done** when everything bought is sold, or nothing was bought. After a loss the product cools down for
    `lossCooldownMinutes`; after any flip for `productCooldownMinutes`.
 
 ## Risk settings (`GET`/`PUT /api/v1/config/risk`)
@@ -57,7 +74,10 @@ with the caller from the `X-Operator` and `X-Source` headers.
 | `stopLossPct` | 10 % | |
 | `lossCooldownMinutes` / `productCooldownMinutes` | 60 / 5 | |
 | `maxBuyHours` / `maxSellHours` | 6 / 24 | |
-| `repriceIntervalSeconds` / `maxReprices` | 20 / 50 | |
+| `repriceIntervalSeconds` / `maxReprices` | 20 / 0 | 0 re-bids means no cap |
+| `useFlipOrder` | on | Flip Order on filled buy orders instead of claiming |
+| `maxPerProduct` | 2 | batches open at once in one product |
+| `maxOrderItems` | 71,680 | largest buy order (live: 4,480, two inventories' worth) |
 | `maxNewPerUpdate` | 2 | |
 | `dailyBuyCap` | 15B | Hypixel's daily limit, reset 00:00 GMT |
 
@@ -92,7 +112,10 @@ faulted, the engine decides nothing (prices move; nothing could be carried out).
 - **Faults** (no answer in 120 s, an *unknown* answer, a missing order, a restart with a command in flight) stop all
   commands until `resumeExecutor`.
 - **Own orders.** Live orders are in the book the API shows, so for live flips the outbid and undercut checks use
-  the best price that is not ours (`competing_best`): a level at our price that holds only our order is skipped.
+  the best price that is not ours (`competing_best`): a level at our price that holds only our orders (any batch of
+  that product) is skipped.
+- **Flip Order** is the `flip` command: Manage Orders → right-click the filled buy order → Order options → Flip
+  Order → price on the sign → "[Bazaar] Order Flipped!". The new sell offer is counted from 0 in game.
 - **Purse and equity** come from the executor's heartbeat (the SkyBlock sidebar); equity snapshots and the profit
   page use the live account while live.
 - **Names.** The executor finds products by the name the game shows, from Hypixel's item list
@@ -107,6 +130,7 @@ Executor API (admin token): `POST /api/v1/executor/heartbeat`, `GET /api/v1/exec
 |---|---|
 | `GET /api/v1/orders` | control state, risk settings, slots, committed coins, open flips, paper purse and equity |
 | `GET /api/v1/orders/history?limit=` | closed flips, newest first |
+| `GET /api/v1/market/book` | compact top of the book for every product (two levels a side, flow per hour, names), for the mod's overlays |
 | `POST /api/v1/flips/{id}/cancel` | stop buying on one flip; what it bought is still sold |
 | `POST /api/v1/control` | see Controls |
 | `GET`/`PUT /api/v1/config/risk` | risk settings |

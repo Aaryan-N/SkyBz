@@ -57,7 +57,7 @@ class EmbedTest(unittest.TestCase):
         self.assertTrue(any(f["name"] == "Executor" and "not connected" in f["value"] for f in d["fields"]))
         orders["executor"] = {"connected": True, "fault": "no answer from the executor for command 7 (place) in 120 s"}
         d = self.check(embeds.status(orders, load("health.json")))
-        self.assertTrue(any("FAULT" in f["value"] and "/resume" in f["value"] for f in d["fields"]))
+        self.assertTrue(any("FAULT" in f["value"] and "Resume executor" in f["value"] for f in d["fields"]))
 
     def test_empty_states(self):
         self.check(embeds.flips({"flips": [], "lastUpdated": 0}))

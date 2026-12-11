@@ -138,7 +138,9 @@ pub async fn closed_flips(db: &Database, limit: i64) -> Result<Vec<Flip>, String
 pub async fn profit(db: &Database, paper: bool, now: i64) -> Result<Value, String> {
     let c = db.client().await?;
     let mut windows = serde_json::Map::new();
-    for (name, since) in [("day", now - 86_400_000), ("week", now - 7 * 86_400_000), ("month", now - 30 * 86_400_000), ("all", 0)] {
+    for (name, since) in
+        [("hour", now - 3_600_000), ("day", now - 86_400_000), ("week", now - 7 * 86_400_000), ("month", now - 30 * 86_400_000), ("all", 0)]
+    {
         let r = c
             .query_one(
                 "SELECT COUNT(*) FILTER (WHERE bought_items > 0), COUNT(*) FILTER (WHERE realized_pnl > 0),

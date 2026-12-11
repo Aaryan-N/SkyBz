@@ -816,15 +816,24 @@ const SETTINGS = [
     ["maxBuyHours", "number", "Cancel buy orders after (hours)", "What was bought is still sold.", false],
     ["maxSellHours", "number", "Sell below break-even after (hours)", "Down to the stop-loss price.", false],
     ["repriceIntervalSeconds", "number", "Min seconds between reprices", "", false],
-    ["maxReprices", "int", "Max reprices per order", "", false],
+    ["maxReprices", "int", "Max re-bids per order", "0: no cap (re-bid for as long as the margin holds).", false],
+    ["useFlipOrder", "bool", "Use Flip Order", "Turn filled buy orders straight into sell offers, without claiming.", false],
+    ["maxPerProduct", "int", "Batches per product", "A new buy order can go up while earlier batches still sell.", true],
+    ["maxOrderItems", "number", "Largest order (items)", "Cancelled part-filled orders are claimed into the inventory (~2,240 items fit).", false],
     ["lossCooldownMinutes", "number", "Cooldown after a loss (minutes)", "", false],
     ["productCooldownMinutes", "number", "Cooldown after any flip (minutes)", "", false],
   ]],
 ];
 
-const fmtSetting = (kind, v) => (kind === "coins" ? coins(v) : kind === "pct" ? +(v * 100).toFixed(4) + "%" : String(v));
+const fmtSetting = (kind, v) => (kind === "bool" ? (v ? "on" : "off") : kind === "coins" ? coins(v) : kind === "pct" ? +(v * 100).toFixed(4) + "%" : String(v));
 function parseSetting(kind, rawv) {
   const t = String(rawv).trim();
+  if (kind === "bool") {
+    const b = t.toLowerCase();
+    if (["on", "true", "yes", "1"].includes(b)) return true;
+    if (["off", "false", "no", "0"].includes(b)) return false;
+    throw new Error("use on or off");
+  }
   if (kind === "coins") { const v = parseCoins(t); if (v === null || v < 0) throw new Error("use an amount like 10m, 2.5b or 750k"); return v; }
   if (kind === "pct") {
     let v = Number(t.replace("%", "").trim());

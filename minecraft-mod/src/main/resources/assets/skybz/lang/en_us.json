@@ -2,6 +2,15 @@
   "skybz.screen.title": "SkyBz",
   "key.category.skybz.skybz": "SkyBz",
   "key.skybz.open": "Open SkyBz",
-  "key.skybz.overlay": "Toggle SkyBz overlay",
-  "key.skybz.exec_stop": "Stop the executor"
+  "key.skybz.exec_stop": "Executor: off now",
+  "key.skybz.toggle_hud": "Show or hide the HUD",
+  "key.skybz.cycle_hud": "HUD layout (compact / normal / detailed / dock)",
+  "key.skybz.exec_assist": "Executor: Assist on/off",
+  "key.skybz.exec_auto": "Executor: Auto (press twice)",
+  "key.skybz.trading_toggle": "Trading: start / pause",
+  "key.skybz.trading_stop": "Trading: stop",
+  "key.skybz.kill": "Kill switch (press twice)",
+  "key.skybz.open_orders": "Open Manage Orders",
+  "key.skybz.open_bazaar": "Open the Bazaar",
+  "key.skybz.pickup_stash": "Pick up the stash"
 }

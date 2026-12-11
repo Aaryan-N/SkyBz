@@ -113,6 +113,28 @@ impl PaperExchange {
                 self.tidy(&order_id);
                 vec![Event::Claimed { flip_id, order_id, amount: n }]
             }
+            Action::FlipOrder { flip_id, order_id, sell_order_id, product_id, price, amount } => {
+                // Like the game: only a completely filled buy order with its items still unclaimed can be flipped.
+                let Some(o) = self.orders.get_mut(&order_id).filter(|o| !o.live && o.side == Side::Buy && o.unclaimed >= amount && amount > 0) else {
+                    return vec![Event::Rejected { flip_id, order_id, reason: "this order can't be flipped".into() }];
+                };
+                o.unclaimed -= amount;
+                self.tidy(&order_id);
+                self.orders.insert(
+                    sell_order_id.clone(),
+                    PaperOrder {
+                        flip_id: flip_id.clone(),
+                        product_id,
+                        side: Side::Sell,
+                        price,
+                        remaining: amount,
+                        unclaimed: 0,
+                        live: true,
+                        credit: 0.0,
+                    },
+                );
+                vec![Event::Flipped { flip_id, order_id, sell_order_id, price }]
+            }
             Action::InstaSell { flip_id, product_id, amount } => {
                 let Some(p) = snap.products.get(&product_id) else {
                     return vec![Event::InstaSellFailed { flip_id, reason: "product not in the market".into() }];

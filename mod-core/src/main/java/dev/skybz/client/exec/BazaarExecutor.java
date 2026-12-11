@@ -32,11 +32,14 @@ public final class BazaarExecutor {
         AUTO
     }
 
-    /** The player's own limits. */
-    public record Guards(double maxOrderCoins, double purseReserve, int maxCommandsPerHour, int clickDelayMin, int clickDelayMax,
-            long stepMs, long assistMs, int stopAfterFailures) {
+    /**
+     * The player's limits and pacing. Delays are SkyFlip AutoBuy's: base +/- a uniform variance, drawn again for every
+     * action. A click waits {@code clickDelayMs} from when its menu appeared; commands are {@code commandDelayMs} apart.
+     */
+    public record Guards(double maxOrderCoins, double purseReserve, int maxCommandsPerHour, int clickDelayMs, int clickDelayVarianceMs,
+            int commandDelayMs, int commandDelayVarianceMs, long stepMs, long assistMs, int stopAfterFailures) {
         public Guards(double maxOrderCoins, double purseReserve, int maxCommandsPerHour) {
-            this(maxOrderCoins, purseReserve, maxCommandsPerHour, 180, 400, STEP_MS, ASSIST_MS, 0);
+            this(maxOrderCoins, purseReserve, maxCommandsPerHour, 290, 110, 0, 0, STEP_MS, ASSIST_MS, 0);
         }
     }
 
@@ -57,12 +60,26 @@ public final class BazaarExecutor {
     public final ConcurrentLinkedQueue<Exec.Result> results = new ConcurrentLinkedQueue<>();
     private final ConcurrentLinkedQueue<String> chatIn = new ConcurrentLinkedQueue<>();
     public final AtomicLong fillHints = new AtomicLong();
+    /**
+     * Bazaar messages no command caused, for the backend: every fill notice, and whatever the player does by hand
+     * (cancel, claim, place, flip), so it always knows where each order is. Sent in order until the backend has them.
+     */
+    public final ConcurrentLinkedQueue<Exec.Observation> observations = new ConcurrentLinkedQueue<>();
+    private final String session = Long.toHexString(System.nanoTime() ^ Double.doubleToLongBits(Math.random()));
+    private volatile long observed;
+    /** Until when a message still belongs to the command that just ended (Hypixel can be a moment late). */
+    private long jobEchoUntil;
+    static final long JOB_ECHO_MS = 3_000;
     /** Counts each time Assist hands a confirm screen to the player (the game pings on a change). */
     public final AtomicLong assistPings = new AtomicLong();
     private final Deque<Long> started = new ArrayDeque<>();
     private Job job;
     /** The last answers, so a command sent again (its answer was lost) is answered again, not done twice. */
-    private final Deque<Exec.Result> answered = new ArrayDeque<>();
+    private final List<Exec.Result> answered = new ArrayList<>();
+    /** The command each of {@link #answered} answered. */
+    private final List<Exec.Command> answeredFor = new ArrayList<>();
+    /** The command being answered by {@link #finish}. */
+    private Exec.Command answering;
 
     // What the heartbeat reports, refreshed every tick.
     public volatile Double purse;
@@ -71,6 +88,16 @@ public final class BazaarExecutor {
     public volatile String player;
     public volatile boolean idle;
     public volatile String message;
+    /** Empty main inventory slots (-1: unknown). */
+    public volatile int freeSlots = -1;
+    /** Items in the stash: a count from Hypixel's messages, -1 when some went there but the count is unknown, 0 none. */
+    public volatile long stash;
+    /** Pick the stash up by itself between commands (set from the player's settings). */
+    public volatile boolean pickupStash = true;
+    /** Free slots the stash pickup needs before it tries. */
+    public volatile int stashMinFreeSlots = 4;
+    private long stashTriedAt = Long.MIN_VALUE / 2;
+    static final long STASH_RETRY_MS = 45_000;
 
     public BazaarExecutor(GamePort port, Supplier<Guards> guards, Consumer<String> say, Journal journal, Random random) {
         this.port = port;
@@ -92,6 +119,16 @@ public final class BazaarExecutor {
     public void setMode(Mode m) {
         mode = m;
         journal.write("mode", m.name(), null);
+    }
+
+    /** Tells the backend (and so the Discord feed) about a staff check ("staff") or a rest break ("rest"). */
+    public void report(String kind, String text) {
+        observations.add(new Exec.Observation(session, ++observed, kind, null, text, null, null, null));
+    }
+
+    /** Working in the Bazaar menus, or just finished (Hypixel's last screen can come a moment late). */
+    public boolean acting(long now) {
+        return job != null || now < jobEchoUntil;
     }
 
     public boolean busy() {
@@ -119,6 +156,7 @@ public final class BazaarExecutor {
 
     /** Called every client tick on the game thread. */
     public void tick(long now) {
+        clock = now;
         if (!port.ready()) {
             idle = false;
             skyblock = false;
@@ -130,11 +168,33 @@ public final class BazaarExecutor {
         purse = port.purse();
         cookie = port.boosterCookie();
         player = port.playerName();
+        freeSlots = port.freeSlots();
         List<String> chat = new ArrayList<>();
         for (String l; (l = chatIn.poll()) != null; ) {
             chat.add(l);
         }
         journal.record(m, chat);
+        for (String l : chat) {
+            Long st = BazaarText.stash(l);
+            if (st != null && (st >= 0 || stash == 0)) {
+                stash = st;
+            }
+            if (BazaarText.stashBlocked(l)) {
+                // Inventory full: wait for the next try rather than asking again at once.
+                stashTriedAt = now;
+            }
+            BazaarText.Seen seen = BazaarText.seen(l);
+            if (seen == null) {
+                continue;
+            }
+            // Fill notices are never a command's doing; the rest are, while one runs (or has just ended).
+            boolean ours = !"filled".equals(seen.kind()) && (job != null || now < jobEchoUntil);
+            journal.write("seen", (ours ? "command: " : "by hand: ") + l, null);
+            if (!ours) {
+                observations.add(new Exec.Observation(session, ++observed, seen.kind(), seen.side(), seen.name(), seen.amount(), seen.coins(),
+                        seen.price()));
+            }
+        }
         if (job != null) {
             job.chat.addAll(chat);
             if (mode == Mode.OFF) {
@@ -144,16 +204,33 @@ public final class BazaarExecutor {
             }
             return;
         }
-        Exec.Command c = offered.getAndSet(null);
-        if (c == null || mode == Mode.OFF) {
+        // Never start while you have a menu open: the command waits until you close it (not a failure).
+        if (now < nextCommandAt || mode == Mode.OFF || m != null) {
             return;
         }
-        for (Exec.Result r : answered) {
-            if (r.seq() == c.seq()) {
-                results.add(r);
+        // Items that didn't fit (a cancelled part-filled order claims what it bought) wait in the stash: pick them up
+        // between commands, when there is room, so they can be listed. Like a player clicking the chat reminder.
+        if (stashPickupDue(now)) {
+            stashTriedAt = now;
+            port.sendCommand("pickupstash");
+            Guards pacing = guards.get();
+            nextCommandAt = now + vary(pacing.commandDelayMs(), pacing.commandDelayVarianceMs());
+            journal.write("command", "pickupstash (" + (stash < 0 ? "some" : stash) + " stashed, " + freeSlots + " free slots)", null);
+            return;
+        }
+        Exec.Command c = offered.getAndSet(null);
+        if (c == null) {
+            return;
+        }
+        // A command sent again because its answer was lost gets the same answer, not done twice. Only the very same
+        // command: after a backend restart its numbers start again, and an old answer must never stand for a new one.
+        for (int i = 0; i < answered.size(); i++) {
+            if (answered.get(i).seq() == c.seq() && answeredFor.get(i).equals(c)) {
+                results.add(answered.get(i));
                 return;
             }
         }
+        answering = c;
         String refused = refuse(c, now);
         if (refused != null) {
             finish(new Exec.Result(c.seq(), "rejected", refused, null, null, null, null, null, null));
@@ -163,6 +240,11 @@ public final class BazaarExecutor {
         started.addLast(now);
         job = new Job(c, now);
         journal.write("command", c.kind() + " " + nameOf(c), c);
+    }
+
+    /** Whether to send /pickupstash now: something is stashed, there is room, and it has not just tried. */
+    boolean stashPickupDue(long now) {
+        return pickupStash && stash != 0 && freeSlots >= stashMinFreeSlots && now - stashTriedAt >= STASH_RETRY_MS;
     }
 
     private static String nameOf(Exec.Command c) {
@@ -186,6 +268,9 @@ public final class BazaarExecutor {
         }
         if (!"sync".equals(c.kind()) && (c.name() == null || c.name().isBlank())) {
             return "no product name";
+        }
+        if ("claim".equals(c.kind()) && c.buy() && freeSlots == 0) {
+            return "your inventory is full (0 free slots): list or move items first";
         }
         boolean places = "place".equals(c.kind()) || "reprice".equals(c.kind());
         if (places && c.buy()) {
@@ -214,6 +299,8 @@ public final class BazaarExecutor {
     }
 
     private void finish(Exec.Result r) {
+        Guards pacing = guards.get();
+        nextCommandAt = clock + vary(pacing.commandDelayMs(), pacing.commandDelayVarianceMs());
         if ("done".equals(r.outcome()) || "cancelled".equals(r.outcome())) {
             failuresInRow = 0;
         } else {
@@ -226,19 +313,32 @@ public final class BazaarExecutor {
             }
         }
         results.add(r);
-        answered.addLast(r);
-        while (answered.size() > 20) {
-            answered.removeFirst();
+        if (answering != null && answering.seq() == r.seq()) {
+            answered.add(r);
+            answeredFor.add(answering);
+            while (answered.size() > 20) {
+                answered.remove(0);
+                answeredFor.remove(0);
+            }
         }
         journal.write("result", r.outcome() + (r.reason() == null ? "" : ": " + r.reason()), r);
     }
 
+    /** The wait before the next action: the click delay +/- its variance, never below zero (AutoBuy's formula). */
     long gap() {
         Guards g = guards.get();
-        int lo = Math.max(1, g.clickDelayMin());
-        int hi = Math.max(lo + 1, g.clickDelayMax());
-        return lo + random.nextInt(hi - lo);
+        return vary(g.clickDelayMs(), g.clickDelayVarianceMs());
     }
+
+    long vary(long d, long v) {
+        return v <= 0 ? Math.max(0, d) : Math.max(0, d - v) + (long) (random.nextDouble() * (Math.min(v, d) + v + 1));
+    }
+
+    /** No new command before this: the pause between commands, drawn when the last one ended. */
+    private long nextCommandAt;
+
+    /** The time of the current tick. */
+    private long clock;
 
     /** Commands that failed or were refused in a row (a success resets it). */
     private int failuresInRow;
@@ -277,13 +377,21 @@ public final class BazaarExecutor {
         long nextTimeout;
         String waiting = "";
         long notBefore;
+        /** The menu last seen, since when, and how long to look at it before acting. */
+        String seenSig = "";
+        long seenAt;
+        long readMs;
         /** Signature of the menu when we last acted; we wait until it changes. */
         String actedOn;
         long actedAt;
         int clicks;
+        /** Clicks in the current step only (a re-bid has already clicked several times before it opens the product). */
+        int stepClicks;
         /** An irreversible click has been made: failures from here on are "unknown". */
         boolean uncertain;
         boolean cancelledOld;
+        boolean confirmedFlip;
+        boolean signWritten;
         boolean gone;
         boolean assistLeft;
         long assistLeftAt;
@@ -325,6 +433,7 @@ public final class BazaarExecutor {
                     place(c.buy(), orZero(c.newPrice()), -1);
                 }
                 case "cancel" -> cancel();
+                case "flip" -> flip();
                 case "claim" -> claim();
                 case "instaSell" -> instaSell();
                 case "sync" -> syncOrders();
@@ -340,7 +449,15 @@ public final class BazaarExecutor {
         private void command(String cmd) {
             steps.add((j, m, now) -> {
                 if (m != null) {
-                    throw new Fail("a menu is open", false);
+                    // Our own menu from an earlier step (a re-bid cancels in Manage Orders, then opens the product):
+                    // close it and send the command once it is gone. Yours: wait for you to close it.
+                    if (j.at > 0) {
+                        j.waiting = "its menu to close";
+                        port.closeMenu();
+                    } else {
+                        j.waiting = "you to close your menu";
+                    }
+                    return false;
                 }
                 port.sendCommand(cmd);
                 j.acted(m, now);
@@ -354,6 +471,7 @@ public final class BazaarExecutor {
             }
             if (port.clickSlot(m, s.index())) {
                 clicks++;
+                stepClicks++;
                 acted(m, now);
                 return true;
             }
@@ -399,14 +517,16 @@ public final class BazaarExecutor {
             command("bz " + name);
             steps.add((j, m, now) -> {
                 j.waiting = "the " + name + " page";
+                // Search results, a click and the page itself, each read like a player: more than one menu's time.
+                j.timeout = Math.max(j.timeout, 3 * guards.get().stepMs());
                 if (m == null || !m.ready() || m.sign()) {
                     return false;
                 }
-                if (m.button(BazaarText.CREATE_BUY_ORDER) != null && (m.titleHas(name) || named(m, name) != null)) {
+                if (m.button(BazaarText.CREATE_BUY_ORDER) != null && (m.titleHas(name) || BazaarText.hasWords(m.title(), name) || named(m, name) != null)) {
                     return true;
                 }
                 Slot s = named(m, name);
-                if (s != null && j.clicks < 3) {
+                if (s != null && j.stepClicks < 3) {
                     j.click(m, s, now);
                 }
                 return false;
@@ -414,6 +534,12 @@ public final class BazaarExecutor {
         }
 
         private Slot named(Menu m, String n) {
+            // The item's own id first (search results carry it; shards do not), then the name.
+            for (Slot s : m.slots()) {
+                if (!s.inventory() && s.itemId() != null && s.itemId().equalsIgnoreCase(c.productId())) {
+                    return s;
+                }
+            }
             for (Slot s : m.slots()) {
                 if (!s.inventory() && BazaarText.sameName(s.name(), n)) {
                     return s;
@@ -485,7 +611,7 @@ public final class BazaarExecutor {
                     throw new Fail("would go below your purse reserve", false);
                 }
             }
-            boolean named = m.titleHas(name) || BazaarText.sameName(s.name(), name);
+            boolean named = m.titleHas(name) || BazaarText.hasWords(m.title(), name) || BazaarText.sameName(s.name(), name);
             for (String l : s.lore()) {
                 named |= l.toLowerCase(Locale.ROOT).contains(name.toLowerCase(Locale.ROOT));
             }
@@ -637,7 +763,7 @@ public final class BazaarExecutor {
                     }
                     throw new Fail("the order is gone from Manage Orders", false);
                 }
-                if (j.clicks > 6) {
+                if (j.stepClicks > 6) {
                     throw new Fail("the order's options never opened", false);
                 }
                 j.click(m, s, now);
@@ -674,6 +800,109 @@ public final class BazaarExecutor {
                     }
                 }
                 j.chat.clear();
+                return false;
+            });
+        }
+
+        /**
+         * Flip Order: a completely filled buy order becomes a sell offer at {@code newPrice} without claiming. Manage
+         * Orders → right-click the order (a left click would claim it) → Order options → Flip Order → price on the
+         * sign. Assist stops at Order options and asks the player to click Flip Order and enter the price.
+         */
+        private void flip() {
+            manageOrders();
+            readOrder();
+            steps.add((j, m, now) -> {
+                j.waiting = "the order's options";
+                if (m == null) {
+                    throw new Fail("the menu closed", false);
+                }
+                if (m.titleHas(BazaarText.TITLE_ORDER_OPTIONS)) {
+                    return true;
+                }
+                if (!m.titleHas(BazaarText.TITLE_ORDERS) || (j.clicks > 0 && now - j.actedAt < 1_200)) {
+                    return false;
+                }
+                Slot s = j.findOrder(m);
+                if (s == null) {
+                    throw new Fail("the buy order for " + name + " is gone from Manage Orders", false);
+                }
+                long[] f = BazaarText.filled(s.lore());
+                if (f != null && f[0] < f[1]) {
+                    throw new Fail("the buy order is not completely filled (" + f[0] + "/" + f[1] + "), so it can't be flipped", false);
+                }
+                if (j.stepClicks > 4) {
+                    throw new Fail("the order's options never opened", false);
+                }
+                if (port.rightClickSlot(m, s.index())) {
+                    j.clicks++;
+                    j.stepClicks++;
+                    j.acted(m, now);
+                }
+                return false;
+            });
+            double price = orZero(c.newPrice());
+            steps.add((j, m, now) -> {
+                j.waiting = "the " + BazaarText.FLIP_ORDER + " button";
+                if (m == null || !m.titleHas(BazaarText.TITLE_ORDER_OPTIONS)) {
+                    return false;
+                }
+                Slot s = null;
+                for (Slot x : m.slots()) {
+                    if (!x.inventory() && x.name().contains(BazaarText.FLIP_ORDER)) {
+                        s = x;
+                    }
+                }
+                if (s == null) {
+                    if (now - j.stepStart > 2_000) {
+                        throw new Fail("no Flip Order button: Hypixel won't flip this order", false);
+                    }
+                    return false;
+                }
+                for (String l : s.lore()) {
+                    if (l.toLowerCase(Locale.ROOT).contains("can't be flipped")) {
+                        throw new Fail("Hypixel: " + l.trim(), false);
+                    }
+                }
+                j.chat.clear();
+                if (mode == Mode.AUTO) {
+                    return j.click(m, s, now);
+                }
+                say.accept("Click Flip Order and enter " + BazaarText.priceText(price) + " to list " + name);
+                assistPings.incrementAndGet();
+                j.nextTimeout = guards.get().assistMs();
+                return true;
+            });
+            // Until Hypixel says "Order Flipped!": AUTO writes the price on the sign; a confirm screen, if one comes,
+            // is checked like any other.
+            steps.add((j, m, now) -> {
+                j.waiting = j.signWritten || mode != Mode.AUTO ? "Hypixel's 'Order Flipped!' message" : "the price sign";
+                for (String l : j.chat) {
+                    if (BazaarText.refusal(l)) {
+                        throw new Fail("Hypixel said: " + l, j.uncertain);
+                    }
+                    if (BazaarText.flipped(l)) {
+                        j.uncertain = false;
+                        j.placed = orZero(c.amount());
+                        return true;
+                    }
+                }
+                j.chat.clear();
+                if (m != null && m.titleHas(BazaarText.TITLE_CONFIRM_SELL) && !j.confirmedFlip) {
+                    j.confirmedFlip = j.confirm(m, now, false, price, orZero(c.amount()));
+                    j.timeout = Math.max(j.timeout, (now - j.stepStart) + j.nextTimeout);
+                    j.nextTimeout = 0;
+                    return false;
+                }
+                if (mode == Mode.AUTO && !j.signWritten && m != null && m.sign()) {
+                    if (!port.writeSign(BazaarText.priceText(price))) {
+                        throw new Fail("could not write on the sign", false);
+                    }
+                    j.signWritten = true;
+                    j.uncertain = true;
+                    j.acted(m, now);
+                    j.timeout = Math.max(j.timeout, (now - j.stepStart) + CHAT_MS);
+                }
                 return false;
             });
         }
@@ -786,9 +1015,20 @@ public final class BazaarExecutor {
                 if (m != null && !m.ready()) {
                     return;
                 }
+                // A player reads a menu before acting on it: every new menu (or sign, or none) gets a fresh wait.
+                String seen = m == null ? "none" : m.title() + "|" + m.containerId() + "|" + m.sign();
+                if (!seen.equals(seenSig)) {
+                    seenSig = seen;
+                    seenAt = now;
+                    readMs = gap();
+                }
+                if (now - seenAt < readMs) {
+                    return;
+                }
                 // A menu we did not open (the player's inventory, a chest) or one from another feature: stop.
                 if (m != null && at > 0 && !m.sign() && !ours(m)) {
-                    throw new Fail("an unexpected menu opened: '" + m.title() + "'", uncertain);
+                    throw new Fail("an unexpected menu opened: '" + m.title() + "'" + (uncertain ? " (if it is Hypixel's warning about a price"
+                            + " far from the usual one, nothing was placed: close it, check Manage Orders and resume)" : ""), uncertain);
                 }
                 while (at < steps.size()) {
                     if (!steps.get(at).run(this, m, now)) {
@@ -796,6 +1036,7 @@ public final class BazaarExecutor {
                     }
                     at++;
                     stepStart = now;
+                    stepClicks = 0;
                     waiting = "";
                     timeout = nextTimeout > 0 ? nextTimeout : guards.get().stepMs();
                     nextTimeout = 0;
@@ -827,6 +1068,7 @@ public final class BazaarExecutor {
 
         private void done() {
             job = null;
+            jobEchoUntil = clock + JOB_ECHO_MS;
             String outcome = "done";
             finish(result(outcome, gone ? "filled completely before it could be cancelled" : null));
         }
@@ -837,6 +1079,7 @@ public final class BazaarExecutor {
 
         void fail(String why, boolean unsure, long now) {
             job = null;
+            jobEchoUntil = now + JOB_ECHO_MS;
             if (port.menu() != null) {
                 port.closeMenu();
             }

@@ -21,6 +21,8 @@ public final class BazaarText {
     public static final String CUSTOM_PRICE = "Custom Price";
     public static final String MANAGE_ORDERS = "Manage Orders";
     public static final String CANCEL_ORDER = "Cancel Order";
+    /** In a filled buy order's options: turns it into a sell offer without claiming. */
+    public static final String FLIP_ORDER = "Flip Order";
 
     // Menu titles (matched as "contains").
     public static final String TITLE_AMOUNT = "How many do you want";
@@ -34,7 +36,8 @@ public final class BazaarText {
     private static final String NUM = "([0-9][0-9,]*(?:\\.[0-9]+)?)";
     private static final Pattern PRICE_PER_UNIT = Pattern.compile("(?i)price per unit:\\s*" + NUM + "\\s*coins?");
     private static final Pattern AMOUNT = Pattern.compile("(?i)^(?:order|offer|amount|selling|buying)[^:]*:\\s*" + NUM + "x");
-    private static final Pattern FILLED = Pattern.compile("(?i)filled:\\s*" + NUM + "\\s*/\\s*" + NUM);
+    /** "Filled: 545/1.6k (35%)": Hypixel shortens big totals, so the total is only a fallback for the amount. */
+    private static final Pattern FILLED = Pattern.compile("(?i)filled:\\s*([0-9][0-9,.]*[kmb]?)\\s*/\\s*([0-9][0-9,.]*[kmb]?)");
     private static final Pattern TOTAL = Pattern.compile("(?i)^total[^:]*:\\s*" + NUM + "\\s*coins?");
     private static final Pattern ORDER_NAME = Pattern.compile("^(BUY|SELL)\\s+(.+)$");
 
@@ -43,7 +46,59 @@ public final class BazaarText {
     private static final Pattern CLAIM_ITEMS = Pattern.compile("(?i)^\\[Bazaar\\] Claimed " + NUM + "x (.+?) worth " + NUM + " coins");
     private static final Pattern CLAIM_COINS = Pattern.compile("(?i)^\\[Bazaar\\] Claimed " + NUM + " coins from selling " + NUM + "x (.+?) at");
     private static final Pattern CANCELLED = Pattern.compile("(?i)^\\[Bazaar\\] Cancelled!");
+    /** "[Bazaar] Order Flipped! 5x Coal for 13.0 coins of total expected profit." */
+    private static final Pattern FLIPPED = Pattern.compile("(?i)^\\[Bazaar\\] Order Flipped!");
     private static final Pattern SOLD = Pattern.compile("(?i)^\\[Bazaar\\] Sold " + NUM + "x (.+?) for " + NUM + " coins");
+    // Every Bazaar message about an order, for knowing where each order is (formats from Hypixel's chat).
+    private static final Pattern SEEN_FILLED = Pattern.compile("(?i)^\\[Bazaar\\] Your (Buy Order|Sell Offer) for " + NUM + "x (.+?) was filled!");
+    private static final Pattern SEEN_CANCEL_BUY = Pattern.compile("(?i)^\\[Bazaar\\] Cancelled! Refunded " + NUM + " coins from cancelling Buy Order");
+    private static final Pattern SEEN_CANCEL_SELL = Pattern.compile("(?i)^\\[Bazaar\\] Cancelled! Refunded " + NUM + "x (.+?) from cancelling Sell Offer");
+    private static final Pattern SEEN_CLAIM_BUY = Pattern.compile("(?i)^\\[Bazaar\\] Claimed " + NUM + "x (.+?) worth .+? coins bought for ([0-9.,]+[kmb]?) each");
+    private static final Pattern SEEN_CLAIM_SELL = Pattern.compile("(?i)^\\[Bazaar\\] Claimed " + NUM + " coins from selling " + NUM + "x (.+?) at ([0-9.,]+[kmb]?) each");
+    private static final Pattern SEEN_SETUP = Pattern.compile("(?i)^\\[Bazaar\\] (Buy Order|Sell Offer) Setup! " + NUM + "x (.+?) for " + NUM + " coins");
+    private static final Pattern SEEN_FLIPPED = Pattern.compile("(?i)^\\[Bazaar\\] Order Flipped! " + NUM + "x (.+?) for ");
+
+    /** What a Bazaar message says about an order: kind (filled, cancelled, claimed, setup, flipped), side and the rest. */
+    public record Seen(String kind, String side, String name, Long amount, Double coins, Double price) {}
+
+    /** The order event in a chat line (formatting codes removed), or null. */
+    public static Seen seen(String chat) {
+        Matcher m;
+        if ((m = SEEN_FILLED.matcher(chat)).find()) {
+            return new Seen("filled", side(m.group(1)), m.group(3).trim(), (long) number(m.group(2)), null, null);
+        }
+        if ((m = SEEN_CANCEL_BUY.matcher(chat)).find()) {
+            return new Seen("cancelled", "buy", null, null, number(m.group(1)), null);
+        }
+        if ((m = SEEN_CANCEL_SELL.matcher(chat)).find()) {
+            return new Seen("cancelled", "sell", m.group(2).trim(), (long) number(m.group(1)), null, null);
+        }
+        if ((m = SEEN_CLAIM_BUY.matcher(chat)).find()) {
+            return new Seen("claimed", "buy", m.group(2).trim(), (long) number(m.group(1)), null, shortNumber(m.group(3)));
+        }
+        if ((m = SEEN_CLAIM_SELL.matcher(chat)).find()) {
+            return new Seen("claimed", "sell", m.group(3).trim(), (long) number(m.group(2)), number(m.group(1)), shortNumber(m.group(4)));
+        }
+        if ((m = SEEN_SETUP.matcher(chat)).find()) {
+            return new Seen("setup", side(m.group(1)), m.group(3).trim(), (long) number(m.group(2)), number(m.group(4)), null);
+        }
+        if ((m = SEEN_FLIPPED.matcher(chat)).find()) {
+            return new Seen("flipped", "sell", m.group(2).trim(), (long) number(m.group(1)), null, null);
+        }
+        return null;
+    }
+
+    private static String side(String what) {
+        return what.toLowerCase(Locale.ROOT).startsWith("buy") ? "buy" : "sell";
+    }
+
+    /** "202k" → 202000, "4.8M" → 4800000, "1,234.5" → 1234.5. */
+    static double shortNumber(String s) {
+        String t = s.trim().toLowerCase(Locale.ROOT);
+        double mult = t.endsWith("k") ? 1e3 : t.endsWith("m") ? 1e6 : t.endsWith("b") ? 1e9 : 1;
+        return number(mult == 1 ? t : t.substring(0, t.length() - 1)) * mult;
+    }
+
     private static final List<String> REFUSALS = List.of(
             "you need the cookie buff",
             "don't have enough",
@@ -58,6 +113,36 @@ public final class BazaarText {
             "cannot",
             "too many orders",
             "is not available");
+
+    private static final java.util.regex.Pattern STASH_COUNT = java.util.regex.Pattern.compile(
+            "(?i)you (?:have|still have) ([\\d,]+) (?:items?|materials?)(?: stashed away| totalling| in there)");
+
+    /**
+     * Items waiting in the stash, from Hypixel's stash messages (as on the SkyBlock wiki): the minute reminder "You
+     * have 12 materials stashed away!", "You still have 5 items in there!", 0 for "You picked up all items from your
+     * material stash!" and -1 ("some, count unknown") for "One or more items didn't fit in your inventory and were
+     * added to your material stash!". Null for any other line.
+     */
+    public static Long stash(String line) {
+        String l = clean(line);
+        java.util.regex.Matcher m = STASH_COUNT.matcher(l);
+        if (m.find()) {
+            return (long) number(m.group(1));
+        }
+        String low = l.toLowerCase(Locale.ROOT);
+        if (low.startsWith("you picked up all items from your") && low.contains("stash")) {
+            return 0L;
+        }
+        if (low.contains("didn't fit in your inventory") && low.contains("stash")) {
+            return -1L;
+        }
+        return null;
+    }
+
+    /** Hypixel could not empty the stash: "Couldn't unstash your material stash! Your inventory is full!" */
+    public static boolean stashBlocked(String line) {
+        return clean(line).toLowerCase(Locale.ROOT).startsWith("couldn't unstash");
+    }
 
     /** "1,234.5" → 1234.5 */
     public static double number(String s) {
@@ -83,19 +168,16 @@ public final class BazaarText {
         return null;
     }
 
-    /** The order's size: from "Filled: x/y" when present, else an "Order amount: 64x" style line. */
+    /** The order's amount: "Order amount: 1,557x" (exact), else the total of "Filled: x/y". */
     public static Long amount(List<String> lore) {
-        long[] f = filled(lore);
-        if (f != null) {
-            return f[1];
-        }
         for (String l : lore) {
             Matcher m = AMOUNT.matcher(l.trim());
             if (m.find()) {
                 return (long) number(m.group(1));
             }
         }
-        return null;
+        long[] f = filled(lore);
+        return f == null ? null : f[1];
     }
 
     /** {filled, amount} from "Filled: 32/64", or null. */
@@ -103,7 +185,7 @@ public final class BazaarText {
         for (String l : lore) {
             Matcher m = FILLED.matcher(l);
             if (m.find()) {
-                return new long[] {(long) number(m.group(1)), (long) number(m.group(2))};
+                return new long[] {Math.round(shortNumber(m.group(1))), Math.round(shortNumber(m.group(2)))};
             }
         }
         return null;
@@ -131,6 +213,10 @@ public final class BazaarText {
 
     public static boolean fillHint(String chat) {
         return FILL_HINT.matcher(chat).find();
+    }
+
+    public static boolean flipped(String chat) {
+        return FLIPPED.matcher(clean(chat)).find();
     }
 
     public static boolean cancelled(String chat) {
@@ -169,9 +255,30 @@ public final class BazaarText {
         return false;
     }
 
-    /** Names compared ignoring case and anything that is not a letter or digit. */
+    /**
+     * Names compared ignoring case, anything that is not a letter or digit, and word order: the backend's fallback
+     * "Shard Bonzo" is the game's "Bonzo Shard", "Essence Forest" its "Forest Essence".
+     */
     public static boolean sameName(String a, String b) {
-        return norm(a).equals(norm(b));
+        return norm(a).equals(norm(b)) || words(a).equals(words(b));
+    }
+
+    /** Every word of {@code name} appears in {@code text} (a menu title such as "Bazaar ➜ Bonzo Shard"). */
+    public static boolean hasWords(String text, String name) {
+        List<String> have = words(text);
+        List<String> want = words(name);
+        return !want.isEmpty() && have.containsAll(want);
+    }
+
+    private static List<String> words(String s) {
+        List<String> out = new java.util.ArrayList<>();
+        for (String w : clean(s).toLowerCase(Locale.ROOT).split("[^a-z0-9]+")) {
+            if (!w.isEmpty()) {
+                out.add(w);
+            }
+        }
+        out.sort(null);
+        return out;
     }
 
     private static String norm(String s) {

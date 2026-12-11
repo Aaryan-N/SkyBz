@@ -68,13 +68,16 @@ def status(orders, health, profit=None, footer=None):
     icon, label, color = mode_of(c)
     e = base(f"{icon} SkyBz: {label}", color, footer=footer)
     if c.get("killed"):
-        e.description = f"Kill switch: **{c.get('killReason') or 'no reason given'}** ({ts(c.get('killedAt'))}). Reset it with `/resetkill`."
+        e.description = f"Kill switch: **{c.get('killReason') or 'no reason given'}** ({ts(c.get('killedAt'))}). Reset it with the button below."
     e.add_field(name="Mode", value=("📝 Paper trading" if c.get("dryRun") else "💰 LIVE"))
     x = orders.get("executor") or {}
     if x.get("fault"):
-        e.add_field(name="Executor", value=f"⚠️ FAULT: {x['fault']} (`/resume` after checking the game)", inline=False)
+        e.add_field(name="Executor", value=f"⚠️ FAULT: {x['fault']} (check the game, then Resume executor below)", inline=False)
     elif x.get("connected"):
         e.add_field(name="Executor", value=f"🎮 {x.get('player') or '?'} · {str(x.get('mode')).upper()}")
+        if x.get("freeSlots") is not None:
+            stash = f" · {x['stash']:,} stashed" if x.get("stash") else ""
+            e.add_field(name="Inventory", value=f"{x['freeSlots']} free slots{stash}")
     elif not c.get("dryRun"):
         e.add_field(name="Executor", value="❌ not connected: live trading is waiting")
     e.add_field(name="Order slots", value=f"{m['slotsUsed']} / {m['slots']}")
@@ -100,6 +103,11 @@ def flip_line(f):
         f"**{pretty(f['productId'])}** · {coins(f['buyAt'])} → {coins(f['sellAt'])} · {f['margin'] * 100:.1f}% · "
         f"**{coins(f['profitPerHour'])}/h** · {f['cycleHours']:.1f}h cycle · risk {f['risk'] * 100:.0f}% {flags}"
     ).strip()
+
+
+def flip_summary(f):
+    """One short line for a select option: prices, margin and profit per hour."""
+    return f"{coins(f['buyAt'])} → {coins(f['sellAt'])} · {f['margin'] * 100:.1f}% · {coins(f['profitPerHour'])}/h"
 
 
 def flips(data, title="🔎 Best flips right now", footer=None):
@@ -244,6 +252,11 @@ NOTICE_STYLE = {
     "control": ("🎛️", AMBER),
     "rejected": ("⚠️", AMBER),
     "error": ("❗", RED),
+    "action": ("⚙️", SLATE),
+    "info": ("👁️", SLATE),
+    "warning": ("⚠️", AMBER),
+    "staff": ("🚨", RED),
+    "rest": ("💤", SLATE),
 }
 
 

@@ -44,6 +44,14 @@ public interface GamePort {
     /** Clicks a slot, only while {@code expected} is still exactly the open menu (same container and revision). */
     boolean clickSlot(Menu expected, int index);
 
+    /**
+     * Right-clicks a slot, under the same rule as {@link #clickSlot}. In Manage Orders this opens a filled order's
+     * options (a left click would claim it).
+     */
+    default boolean rightClickSlot(Menu expected, int index) {
+        return false;
+    }
+
     /** Writes {@code text} on the open sign's first line and closes it. False when no sign is open. */
     boolean writeSign(String text);
 
@@ -66,4 +74,9 @@ public interface GamePort {
     int inventoryCount(String productId, String name);
 
     String playerName();
+
+    /** Empty slots among the inventory's 36 main slots; -1 when it cannot be read. */
+    default int freeSlots() {
+        return -1;
+    }
 }

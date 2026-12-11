@@ -24,6 +24,8 @@ public final class FakeBackend implements BackendClient.Transport {
         answers.put("/api/v1/notices", fixture("notices"));
         answers.put("/api/v1/flips", fixture("flips"));
         answers.put("/api/v1/profit", fixture("profit"));
+        answers.put("/api/v1/market/book", fixture("book"));
+        answers.put("/api/v1/config/risk", fixture("risk"));
         answers.put("/api/v1/control", "{\"ok\":true,\"control\":{\"mode\":\"running\",\"killed\":false,\"killReason\":null,"
                 + "\"killedAt\":null,\"dryRun\":true}}");
     }
@@ -46,6 +48,12 @@ public final class FakeBackend implements BackendClient.Transport {
             return new BackendClient.Reply(401, "{\"message\":\"unauthorized\"}");
         }
         String path = url.replaceFirst("^https?://[^/]+", "").replaceFirst("\\?.*$", "");
+        if (path.equals("/api/v1/config/risk") && "PUT".equals(method)) {
+            return new BackendClient.Reply(200, "{\"ok\":true,\"risk\":" + body + "}");
+        }
+        if (path.startsWith("/api/v1/products/")) {
+            return new BackendClient.Reply(200, fixture("product"));
+        }
         if (path.matches("/api/v1/flips/.+/cancel")) {
             return new BackendClient.Reply(200, "{\"ok\":true}");
         }
