@@ -46,6 +46,40 @@ final class McCompat {
         return out;
     }
 
+    /** The sidebar as shown: its title and its visible lines top to bottom (highest score first), or null. */
+    static dev.skybz.client.ClientContext.Sidebar sidebar() {
+        var level = Minecraft.getInstance().level;
+        if (level == null) {
+            return null;
+        }
+        net.minecraft.world.scores.Scoreboard board = level.getScoreboard();
+        net.minecraft.world.scores.Objective objective = board.getDisplayObjective(net.minecraft.world.scores.DisplaySlot.SIDEBAR);
+        if (objective == null) {
+            return null;
+        }
+        java.util.List<net.minecraft.world.scores.PlayerScoreEntry> entries = new java.util.ArrayList<>();
+        for (net.minecraft.world.scores.PlayerScoreEntry e : board.listPlayerScores(objective)) {
+            if (!e.isHidden()) {
+                entries.add(e);
+            }
+        }
+        // Vanilla: highest score at the top, at most 15 lines.
+        entries.sort(java.util.Comparator.comparingInt(net.minecraft.world.scores.PlayerScoreEntry::value).reversed()
+                .thenComparing(net.minecraft.world.scores.PlayerScoreEntry::owner));
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        for (net.minecraft.world.scores.PlayerScoreEntry e : entries.subList(0, Math.min(15, entries.size()))) {
+            net.minecraft.world.scores.PlayerTeam team = board.getPlayersTeam(e.owner());
+            lines.add(net.minecraft.world.scores.PlayerTeam.formatNameForTeam(team, e.ownerName()).getString());
+        }
+        return new dev.skybz.client.ClientContext.Sidebar(objective.getDisplayName().getString(), java.util.List.copyOf(lines));
+    }
+
+    /** A menu or other screen is open (chat does not count): the HUD steps aside for it. */
+    static boolean menuOpen() {
+        Screen s = currentScreen();
+        return s != null && !(s instanceof net.minecraft.client.gui.screens.ChatScreen);
+    }
+
     /** The sidebar's title ("SKYBLOCK" on Hypixel SkyBlock), or null. */
     static String sidebarTitle() {
         var level = Minecraft.getInstance().level;

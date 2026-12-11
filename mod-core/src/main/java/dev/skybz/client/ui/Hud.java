@@ -41,7 +41,19 @@ public final class Hud {
     static final int PAD_X = 8;
     static final int PAD_Y = 7;
 
+    /** True while a menu or other screen (not chat) is open: the HUD then draws nothing, so it never covers a menu. */
+    private volatile boolean menuOpen;
+
     public void render(Canvas c, long now) {
+        render(c, now, false);
+    }
+
+    /** Draws the HUD, or nothing while {@code menuOpen} (a menu, the Bazaar or any other screen but chat). */
+    public void render(Canvas c, long now, boolean menuOpen) {
+        this.menuOpen = menuOpen;
+        if (menuOpen) {
+            return;
+        }
         boolean panel = ctx.config.hudEnabled && (ctx.config.hudWhenOffline || ctx.client.status == BackendClient.Status.ONLINE);
         List<ClientContext.Toast> toasts = ctx.toasts();
         if (!panel && toasts.isEmpty()) {
@@ -101,11 +113,32 @@ public final class Hud {
         boolean right = ctx.config.hudCorner == 1 || ctx.config.hudCorner == 3;
         int w = Math.max(190, Math.min(cw / 2, cw * ctx.config.hudDockWidth / 100));
         int x = right ? cw - w : 0;
-        if (panel) {
+        if (panel && ctx.config.hudDockSplit) {
+            // Two docks: the account and positions on the main side, the rest on the other. The other side either
+            // takes over the scoreboard (shown at its top) or starts below the game's own.
+            List<List<Row>> sections = dockSections(now);
+            int split = Math.min(2, sections.size());
+            List<List<Row>> second = new ArrayList<>();
+            boolean replace = replacesScoreboard();
+            if (replace) {
+                second.add(scoreboardSection());
+            }
+            second.addAll(sections.subList(split, sections.size()));
+            Theme t = ui.t;
+            Rect main = new Rect(x, 0, w, ch);
+            panel(main);
+            drawRows(main, fit(sections.subList(0, split), ch - 2 * PAD_Y - 4), right ? -1 : 1);
+            int ox = right ? 0 : cw - w;
+            int top = replace ? 0 : belowScoreboard(ch);
+            if (ch - top > 60) {
+                Rect other = new Rect(ox, top, w, ch - top);
+                panel(other);
+                drawRows(other, fit(second, other.h() - 2 * PAD_Y - 4), right ? 1 : -1);
+            }
+        } else if (panel) {
             Rect r = new Rect(x, 0, w, ch);
             List<Row> rows = dockRows(now, ch - 2 * PAD_Y - 4, w);
-            Theme t = ui.t;
-            ui.panel(r, t.overlay, t.border);
+            panel(r);
             drawRows(r, rows, right ? -1 : 1);
         }
         // Toasts stack beside the dock, at the top.
@@ -117,6 +150,22 @@ public final class Hud {
             drawToast(new Rect(tx, y, tw, h), t, now);
             y += h + 4;
         }
+    }
+
+    /**
+     * Where the game's scoreboard ends, in HUD units: vanilla centres it on the right edge, its bottom at half the
+     * screen plus a third of its lines' height (9 px a line, in GUI pixels, unscaled by the HUD scale).
+     */
+    private int belowScoreboard(int ch) {
+        ClientContext.Sidebar sb = ctx.sidebar;
+        int n = sb == null ? 0 : Math.min(15, sb.lines().size());
+        if (n == 0) {
+            return 0;
+        }
+        float s = ctx.config.hudScale;
+        int guiH = Math.round(ch * s);
+        int bottom = guiH / 2 + n * 9 / 3 + 1;
+        return Math.min(ch, Math.round((bottom + 6) / s));
     }
 
     // --- content --------------------------------------------------------------------------------------------------
@@ -204,6 +253,15 @@ public final class Hud {
 
     /** The dock's rows, sections in priority order, cut to {@code budget} pixels high. */
     List<Row> dockRows(long now, int budget, int width) {
+        List<List<Row>> all = dockSections(now);
+        return fit(all, budget);
+    }
+
+    /**
+     * The dock's sections in priority order: account, positions, executor, inventory, your orders, watchlist,
+     * opportunities, activity. The split dock puts the first two on the main side and the rest on the other.
+     */
+    List<List<Row>> dockSections(long now) {
         Theme t = ui.t;
         List<List<Row>> sections = new ArrayList<>();
         List<Row> head = new ArrayList<>();
@@ -287,8 +345,11 @@ public final class Hud {
         List<Row> act = new ArrayList<>();
         addActivity(act, t, now);
         sections.add(act);
+        return sections;
+    }
 
-        // Keep whole sections from the top while they fit; the last one that fits partly is cut row by row.
+    /** Rows from the top while they fit in {@code budget} pixels; the last section that fits partly is cut. */
+    static List<Row> fit(List<List<Row>> sections, int budget) {
         List<Row> out = new ArrayList<>();
         int used = 0;
         for (List<Row> sec : sections) {
@@ -302,6 +363,55 @@ public final class Hud {
             }
         }
         return out;
+    }
+
+    /** The SkyBlock sidebar as a section, for the split dock that stands in for the scoreboard. */
+    List<Row> scoreboardSection() {
+        Theme t = ui.t;
+        ClientContext.Sidebar sb = ctx.sidebar;
+        List<Row> out = new ArrayList<>();
+        if (sb == null || sb.lines().isEmpty()) {
+            return out;
+        }
+        String title = sb.title() == null || sb.title().isBlank() ? "SCOREBOARD" : clean(sb.title()).toUpperCase(Locale.ROOT);
+        out.add(section(title));
+        boolean gap = false;
+        for (String raw : sb.lines()) {
+            String line = clean(raw);
+            String lower = line.toLowerCase(Locale.ROOT);
+            if (line.isBlank()) {
+                gap = !out.isEmpty();
+                continue;
+            }
+            if (lower.contains("hypixel.net")) {
+                continue;
+            }
+            if (gap) {
+                out.add(new Row(Row.Kind.GAP, "", "", 0, 0, 0, 0, 0, 0));
+                gap = false;
+            }
+            int colon = line.indexOf(':');
+            int color = lower.startsWith("purse") || lower.startsWith("piggy") ? t.warning : lower.startsWith("bits") ? t.info : t.text;
+            // "Purse: 648,967,262" splits into a label and a value; "6:00pm" does not.
+            if (colon > 0 && colon < line.length() - 1 && colon < 16 && line.substring(0, colon).matches("[A-Za-z][A-Za-z ]*")) {
+                out.add(kv(line.substring(0, colon).trim(), line.substring(colon + 1).trim(), t.textDim, color));
+            } else {
+                out.add(text(line, color == t.text ? t.textDim : color));
+            }
+        }
+        return out;
+    }
+
+    /** Sidebar text without formatting codes or the invisible padding Hypixel puts in its lines. */
+    static String clean(String s) {
+        return s.replaceAll("\u00a7.", "").replaceAll("[\\p{Cf}\\p{Co}\\p{Cs}]", "").strip();
+    }
+
+    /** Whether the split dock is showing the scoreboard, so the game's own should be hidden. */
+    public boolean replacesScoreboard() {
+        ClientContext.Sidebar sb = ctx.sidebar;
+        return !menuOpen && ctx.config.hudEnabled && ctx.config.hudLayout == 3 && ctx.config.hudDockSplit && ctx.config.hudReplaceScoreboard
+                && (ctx.config.hudWhenOffline || ctx.client.status == BackendClient.Status.ONLINE) && sb != null && !sb.lines().isEmpty();
     }
 
     private static String hours(double h) {
@@ -511,9 +621,14 @@ public final class Hud {
         return h;
     }
 
+    /** A HUD panel at the chosen opacity; the border fades less so the edge stays visible. */
+    private void panel(Rect r) {
+        int pct = ctx.config.hudOpacity;
+        ui.panel(r, Theme.opacity(ui.t.overlay, pct), Theme.opacity(ui.t.border, Math.max(25, pct)));
+    }
+
     private void draw(Rect r, List<Row> rows) {
-        Theme t = ui.t;
-        ui.panel(r, t.overlay, t.border);
+        panel(r);
         drawRows(r, rows, 0);
     }
 
@@ -572,7 +687,7 @@ public final class Hud {
         ui.badge(bx, y, paper, ctl.dryRun() ? t.warning : t.negative);
         String mode = ctl.label();
         bx -= ui.badgeWidth(mode) + 3;
-        ui.badge(bx, y, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) ? t.warning : t.textDim);
+        ui.badge(bx, y, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning : t.textDim);
         var x = ctx.executor;
         if (x != null && x.mode() != BazaarExecutor.Mode.OFF) {
             String e = "EXEC " + x.mode();
@@ -591,7 +706,7 @@ public final class Hud {
         };
         // Fade out over the last half second.
         float a = Math.max(0f, Math.min(1f, (toast.until() - now) / 500f));
-        ui.panel(r, Theme.alpha(t.overlay, a), Theme.alpha(color, a));
+        ui.panel(r, Theme.alpha(Theme.opacity(t.overlay, Math.max(60, ctx.config.hudOpacity)), a), Theme.alpha(color, a));
         ui.text(ui.fit(toast.title(), r.w() - 2 * PAD_X), r.x() + PAD_X, r.y() + PAD_Y, Theme.alpha(color, a));
         int y = r.y() + PAD_Y + 12;
         List<String> body = ui.wrap(toast.body() == null ? "" : toast.body(), r.w() - 2 * PAD_X);

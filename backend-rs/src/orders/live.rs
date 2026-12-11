@@ -2,9 +2,11 @@
 //! which carries it out in Hypixel's Bazaar menus and reports what it saw. Those reports become the same events the
 //! paper exchange produces, so the manager runs unchanged.
 //!
-//! Fail closed: a command with no answer, an answer the executor isn't sure about ("unknown"), or one of our orders
-//! that has gone missing from Manage Orders sets a fault. While there is a fault nothing more is sent until the
-//! operator has looked and resumed.
+//! Settle, don't stop: a command with no answer, an answer the executor isn't sure about ("unknown"), a game relaunch
+//! or a backend restart mid-command all leave the order waiting until the next read of Manage Orders, which shows
+//! where it stands (placed or not, repriced or not, cancelled or not). An order missing from Manage Orders twice in a
+//! row is taken as cancelled or claimed by hand, and held items are checked against the inventory, so SkyBz catches
+//! up with whatever was done in game while it was not looking. Faults remain for what cannot be read back.
 //!
 //! In-game orders and ours differ after a reprice: Hypixel has no "edit price", so a reprice cancels the order and
 //! places a new one for what is left. `bases` keeps, per order, how many items of it were already filled when its
@@ -67,6 +69,31 @@ pub struct GameOrder {
 pub struct SyncReport {
     pub orders: Vec<GameOrder>,
     pub purse: Option<f64>,
+    /// Items in the 36 main inventory slots by name, when the executor reports them.
+    #[serde(default)]
+    pub inventory: Option<Vec<ItemCount>>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemCount {
+    pub name: String,
+    pub count: i64,
+}
+
+/// How to settle an order whose command got no clear answer, at the next read of Manage Orders.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Check {
+    /// Placed if it is there, else not placed.
+    Place,
+    /// At the new price: repriced. At the old one: untouched. Neither: cancelled (the new one was not placed).
+    Reprice { new_price: f64 },
+    /// Still there: untouched. Gone: cancelled.
+    Cancel,
+    /// A sell offer at the price: flipped. Otherwise released, and the next update tries again.
+    Flip { sell_order_id: String, price: f64 },
+    /// Nothing to read in Manage Orders (a claim, an instant sell): just stop waiting.
+    Release,
 }
 
 /// The executor's answer to one command.
@@ -109,6 +136,8 @@ pub struct Heartbeat {
     pub free_slots: Option<i64>,
     /// Items waiting in the player's stash (Hypixel's "You have N items stashed away!").
     pub stash: Option<i64>,
+    /// New every game launch: equity is counted from what the account was worth when it changed.
+    pub session: Option<String>,
 }
 
 /// A Bazaar message the game showed that no executor command caused: Hypixel's fill notices, and whatever the player
@@ -137,6 +166,8 @@ pub struct LiveState {
     pub bases: HashMap<String, i64>,
     pub started_with: f64,
     pub fault: Option<String>,
+    /// The game launch `started_with` was taken at.
+    pub session: Option<String>,
 }
 
 #[derive(Default)]
@@ -151,6 +182,12 @@ pub struct LiveExchange {
     sync_wanted: bool,
     /// Our orders not found in the last sync, and how many syncs in a row.
     missing: HashMap<String, u32>,
+    /// Flips whose held items were missing from the inventory at the last sync (written off only if still missing).
+    gone_seen: HashMap<String, i64>,
+    /// Orders in Manage Orders at the last read, and when.
+    pub game_orders: Option<(usize, i64)>,
+    /// Flips whose last listing was refused with none of the item in the inventory and an empty stash.
+    none_listed: HashMap<String, u32>,
     pub dirty: bool,
     /// Product id → the name the game shows (from Hypixel's items list); missing ones use the id prettified.
     pub names: HashMap<String, String>,
@@ -158,6 +195,12 @@ pub struct LiveExchange {
     last_observation: Option<(String, u64)>,
     /// When the last sync answer came, for the status page.
     pub synced_at: i64,
+    /// Orders to settle at the next sync: order id (or "insta:" + flip id) → (flip id, how).
+    checks: HashMap<String, (String, Check)>,
+    /// The game launch last heard from (not kept across restarts: a restart catches up too).
+    pub seen_session: Option<String>,
+    /// Things to tell the operator from places that have no notes to hand (a timeout in `next`).
+    pub notes: Vec<Note>,
 }
 
 /// Something to tell the operator, produced while translating.
@@ -198,10 +241,55 @@ impl LiveExchange {
         }
     }
 
-    /// Clears a fault; the command in flight (if any) is dropped and its order left pending until the next sync.
+    /// Settles `c` at the next read of Manage Orders instead of stopping: its order waits until then.
+    pub fn unsure(&mut self, c: &Command) {
+        let Some(fid) = c.flip_id.clone() else { return };
+        let check = match c.kind.as_str() {
+            "place" => Check::Place,
+            "reprice" => Check::Reprice { new_price: c.new_price.unwrap_or(0.0) },
+            "cancel" => Check::Cancel,
+            "flip" => Check::Flip { sell_order_id: c.new_order_id.clone().unwrap_or_default(), price: c.new_price.unwrap_or(0.0) },
+            "instaSell" => {
+                self.checks.insert(format!("insta:{}", fid), (fid, Check::Release));
+                self.sync_wanted = true;
+                return;
+            }
+            _ => Check::Release,
+        };
+        if let Some(oid) = c.order_id.clone() {
+            self.checks.insert(oid, (fid, check));
+        }
+        self.sync_wanted = true;
+    }
+
+    /// Settles one order at the next sync (after a backend restart, when no command is known).
+    pub fn check(&mut self, flip_id: &str, order_id: &str, check: Check) {
+        let key = if order_id.is_empty() { format!("insta:{}", flip_id) } else { order_id.to_string() };
+        self.checks.insert(key, (flip_id.to_string(), check));
+        self.sync_wanted = true;
+    }
+
+    pub fn want_sync(&mut self) {
+        self.sync_wanted = true;
+    }
+
+    /// The game was relaunched (or the backend restarted): whatever was in flight is settled from Manage Orders,
+    /// which is read at once, as is the inventory.
+    pub fn new_session(&mut self) {
+        if let Some((c, _)) = self.inflight.take() {
+            self.unsure(&c);
+        }
+        self.sync_wanted = true;
+        self.missing.clear();
+        self.dirty = true;
+    }
+
+    /// Clears a fault; the command in flight (if any) is settled from Manage Orders like any unclear answer.
     pub fn resume(&mut self) {
         self.state.fault = None;
-        self.inflight = None;
+        if let Some((c, _)) = self.inflight.take() {
+            self.unsure(&c);
+        }
         self.sync_wanted = true;
         self.missing.clear();
         self.dirty = true;
@@ -348,8 +436,19 @@ impl LiveExchange {
         }
         if let Some((c, sent)) = &self.inflight {
             if now - sent > ANSWER_TIMEOUT_MS {
-                let why = format!("no answer from the executor for command {} ({}) in {} s", c.seq, c.kind, ANSWER_TIMEOUT_MS / 1000);
-                self.fault(why);
+                // No answer (the game closed or crashed mid-command): read Manage Orders to see what happened.
+                let c = c.clone();
+                self.inflight = None;
+                self.notes.push((
+                    "warning",
+                    format!(
+                        "No answer from the executor for {} {} in {} s; reading Manage Orders to settle it",
+                        c.kind,
+                        c.name.as_deref().unwrap_or(""),
+                        ANSWER_TIMEOUT_MS / 1000
+                    ),
+                ));
+                self.unsure(&c);
                 return None;
             }
             return Some(c.clone());
@@ -372,14 +471,16 @@ impl LiveExchange {
     pub fn translate(&mut self, c: &Command, r: &ExecResult, flip: Option<&Flip>, open: &[&Flip], notes: &mut Vec<Note>) -> Vec<Event> {
         let mut out = Vec::new();
         if r.outcome == "unknown" {
-            let why = format!(
-                "the executor could not tell whether {} {} worked: {}. Check Manage Orders in game, then resume",
-                c.kind,
-                c.name.as_deref().unwrap_or(""),
-                r.reason.as_deref().unwrap_or("no reason given")
-            );
-            self.fault(why.clone());
-            notes.push(("error", why));
+            notes.push((
+                "warning",
+                format!(
+                    "The executor could not tell whether {} {} worked ({}); reading Manage Orders to settle it",
+                    c.kind,
+                    c.name.as_deref().unwrap_or(""),
+                    r.reason.as_deref().unwrap_or("no reason given")
+                ),
+            ));
+            self.unsure(c);
             return out;
         }
         if c.kind == "sync" {
@@ -421,10 +522,54 @@ impl LiveExchange {
         }
         match (c.kind.as_str(), r.outcome.as_str()) {
             // Claims made before the refusal still count (above).
+            // A claim of an order that is gone from Manage Orders: it was claimed already (by hand, or by the click
+            // that started an earlier command). Counted, so it is not tried again and again.
+            ("claim", "rejected") if r.reason.as_deref().is_some_and(|x| x.contains("not in Manage Orders")) => {
+                if o.unclaimed() > 0 {
+                    out.push(Event::Claimed { flip_id: fid.clone(), order_id: oid.clone(), amount: o.unclaimed() });
+                }
+                out.push(Event::Released { flip_id: fid, order_id: oid });
+                notes.push(("info", format!("{} was already claimed in game; counted", c.name.as_deref().unwrap_or("the order"))));
+            }
+            // The mod read the inventory and found none of the item, with nothing in the stash: sold, moved or used
+            // by hand. The second time in a row, they are written off (the inventory check skips flips with a
+            // listing in flight, and the listing is retried every minute, so it would never get to them).
+            ("place", "rejected")
+                if o.side == Side::Sell && r.reason.as_deref().is_some_and(|x| x.starts_with("none in your inventory") && !x.contains("stash")) =>
+            {
+                out.push(Event::Rejected { flip_id: fid.clone(), order_id: oid, reason: r.reason.clone().unwrap_or_default() });
+                let n = self.none_listed.entry(fid.clone()).or_insert(0);
+                *n += 1;
+                if *n >= 2 {
+                    self.none_listed.remove(&fid);
+                    out.push(Event::HeldGone { flip_id: fid, amount: o.amount });
+                }
+            }
+            // Hypixel refused a re-bid or cancel part-way (e.g. no room to claim what it had bought): the order may
+            // or may not still be there, so it is settled from Manage Orders rather than assumed unchanged.
+            ("reprice" | "cancel", "rejected") if r.reason.as_deref().is_some_and(|x| x.starts_with("Hypixel said")) => {
+                self.unsure(c);
+                notes.push((
+                    "warning",
+                    format!(
+                        "{} {}: {}; reading Manage Orders to settle it",
+                        c.kind,
+                        c.name.as_deref().unwrap_or(""),
+                        r.reason.as_deref().unwrap_or("")
+                    ),
+                ));
+            }
             (_, "rejected") => {
                 out.push(Event::Rejected { flip_id: fid, order_id: oid, reason: r.reason.clone().unwrap_or_else(|| "refused in game".into()) })
             }
-            ("place", "done") => out.push(Event::Placed { flip_id: fid, order_id: oid }),
+            ("place", "done") => {
+                self.none_listed.remove(&fid);
+                // A sell offer lists what is in the inventory: fewer than asked means the rest is still to come.
+                if let Some(p) = r.placed.filter(|p| o.side == Side::Sell && *p > 0 && *p < o.amount) {
+                    out.push(Event::Shrunk { flip_id: fid.clone(), order_id: oid.clone(), by: o.amount - p });
+                }
+                out.push(Event::Placed { flip_id: fid, order_id: oid })
+            }
             ("flip", "done") => out.push(Event::Flipped {
                 flip_id: fid,
                 order_id: oid,
@@ -432,8 +577,14 @@ impl LiveExchange {
                 price: c.new_price.unwrap_or(o.price),
             }),
             ("reprice", "done") => {
-                // The new in-game order is for what was left: base = our amount minus its amount.
+                // The new in-game order is for what was left: base = our amount minus its amount. A sell offer that
+                // listed fewer than were left (the rest went to the stash) is shrunk; those items go back to held.
+                let left = o.amount - filled;
                 let base = match r.placed {
+                    Some(p) if o.side == Side::Sell && p > 0 && p < left => {
+                        out.push(Event::Shrunk { flip_id: fid.clone(), order_id: oid.clone(), by: left - p });
+                        filled
+                    }
                     Some(p) => (o.amount - p).max(0),
                     None => filled,
                 };
@@ -582,10 +733,82 @@ impl LiveExchange {
         notes.push(("warning", format!("{}; reading Manage Orders to settle it", why)));
     }
 
-    /// Compares Manage Orders with our open orders: new fills become events; an order that is gone twice in a row
-    /// is a fault (someone cancelled or claimed it by hand, or it was never placed).
+    /// Compares Manage Orders with our open orders. First the orders waiting on an unclear answer are settled; then
+    /// new fills become events; an order gone two reads in a row is taken as cancelled or claimed by hand; and held
+    /// items missing from the inventory are written off (sold or moved by hand).
     fn reconcile(&mut self, s: &SyncReport, open: &[&Flip], out: &mut Vec<Event>, notes: &mut Vec<Note>) {
+        self.game_orders = Some((s.orders.len(), crate::util::now_ms()));
         let mut used = vec![false; s.orders.len()];
+        let checks = std::mem::take(&mut self.checks);
+        for (key, (fid, check)) in checks {
+            let Some(f) = open.iter().find(|f| f.id == fid) else { continue };
+            if key.starts_with("insta:") {
+                out.push(Event::Released { flip_id: fid, order_id: String::new() });
+                continue;
+            }
+            let Some(o) = f.order(&key) else { continue };
+            let base = *self.state.bases.get(&o.id).unwrap_or(&0);
+            let shown = self.name(&f.product_id);
+            let at =
+                |used: &[bool], side: Side, price: f64, amount: Option<i64>| find_game(&s.orders, used, side, price, amount, &shown, &f.product_id);
+            let what = format!("{} {} at {:.1}", if o.side == Side::Buy { "buy order for" } else { "sell offer for" }, f.product_id, o.price);
+            match check {
+                Check::Place => match at(&used, o.side, o.price, Some(o.amount - base)) {
+                    Some(i) => {
+                        used[i] = true;
+                        out.push(Event::Placed { flip_id: fid, order_id: o.id.clone() });
+                        notes.push(("info", format!("The {} is in Manage Orders: placed", what)));
+                    }
+                    // A sell offer lists what was in the inventory, which can be fewer than asked: found at the
+                    // price for fewer, it was placed for that many, and the rest is still to list.
+                    None => match (o.side == Side::Sell).then(|| at(&used, o.side, o.price, None)).flatten() {
+                        Some(i) if s.orders[i].amount < o.amount - base => {
+                            used[i] = true;
+                            out.push(Event::Shrunk { flip_id: fid.clone(), order_id: o.id.clone(), by: o.amount - base - s.orders[i].amount });
+                            out.push(Event::Placed { flip_id: fid, order_id: o.id.clone() });
+                            notes.push(("info", format!("The {} is in Manage Orders for {}: placed", what, s.orders[i].amount)));
+                        }
+                        _ => out.push(Event::Rejected { flip_id: fid, order_id: o.id.clone(), reason: "not in Manage Orders: not placed".into() }),
+                    },
+                },
+                Check::Reprice { new_price } => {
+                    if let Some(i) = at(&used, o.side, new_price, None) {
+                        used[i] = true;
+                        self.state.bases.insert(o.id.clone(), (o.amount - s.orders[i].amount).max(0));
+                        self.dirty = true;
+                        out.push(Event::Repriced { flip_id: fid, order_id: o.id.clone(), price: new_price });
+                    } else if let Some(i) = at(&used, o.side, o.price, Some(o.amount - base)) {
+                        used[i] = true;
+                        out.push(Event::Released { flip_id: fid, order_id: o.id.clone() });
+                    } else {
+                        out.push(Event::Cancelled { flip_id: fid, order_id: o.id.clone() });
+                        notes.push(("warning", format!("The {} was cancelled and not placed again; SkyBz carries on from there", what)));
+                    }
+                }
+                Check::Cancel => match at(&used, o.side, o.price, Some(o.amount - base)) {
+                    Some(i) => {
+                        used[i] = true;
+                        out.push(Event::Released { flip_id: fid, order_id: o.id.clone() });
+                    }
+                    None => out.push(Event::Cancelled { flip_id: fid, order_id: o.id.clone() }),
+                },
+                Check::Flip { sell_order_id, price } => {
+                    if let Some(i) = at(&used, Side::Sell, price, Some(o.amount - base)) {
+                        used[i] = true;
+                        self.state.bases.insert(sell_order_id.clone(), 0);
+                        self.dirty = true;
+                        out.push(Event::Flipped { flip_id: fid, order_id: o.id.clone(), sell_order_id, price });
+                    } else {
+                        if let Some(i) = at(&used, o.side, o.price, Some(o.amount - base)) {
+                            used[i] = true;
+                        }
+                        out.push(Event::Released { flip_id: fid, order_id: o.id.clone() });
+                    }
+                }
+                Check::Release => out.push(Event::Released { flip_id: fid, order_id: o.id.clone() }),
+            }
+        }
+
         let mut seen_missing = HashMap::new();
         for f in open {
             for o in std::iter::once(&f.buy).chain(f.sells.iter()) {
@@ -594,38 +817,120 @@ impl LiveExchange {
                 }
                 let base = *self.state.bases.get(&o.id).unwrap_or(&0);
                 let shown = self.name(&f.product_id);
-                let name = |g: &GameOrder| names_match(&g.name, &shown) || names_match(&g.name, &f.product_id);
-                let found =
-                    s.orders.iter().enumerate().find(|(i, g)| {
-                        !used[*i] && g.side == o.side && (g.price - o.price).abs() < PRICE_EPS && g.amount == o.amount - base && name(g)
-                    });
-                match found {
-                    Some((i, g)) => {
+                match find_game(&s.orders, &used, o.side, o.price, Some(o.amount - base), &shown, &f.product_id) {
+                    Some(i) => {
                         used[i] = true;
-                        let seen = base + g.filled;
+                        let seen = base + s.orders[i].filled;
                         if seen > o.filled {
                             out.push(Event::Filled { flip_id: f.id.clone(), order_id: o.id.clone(), amount: seen - o.filled });
                         }
                     }
                     None => {
                         let n = self.missing.get(&o.id).copied().unwrap_or(0) + 1;
-                        seen_missing.insert(o.id.clone(), n);
-                        if n >= 2 {
-                            let why = format!(
-                                "{} order for {} at {:.1} is not in Manage Orders (cancelled or claimed by hand?)",
+                        if n < 2 {
+                            // Once could be a misread: look again at once rather than in a minute.
+                            seen_missing.insert(o.id.clone(), n);
+                            self.sync_wanted = true;
+                            continue;
+                        }
+                        // Gone twice: cancelled or claimed by hand (perhaps while the game or SkyBz was off).
+                        out.push(Event::Cancelled { flip_id: f.id.clone(), order_id: o.id.clone() });
+                        if o.side == Side::Buy && o.unclaimed() > 0 {
+                            out.push(Event::Claimed { flip_id: f.id.clone(), order_id: o.id.clone(), amount: o.unclaimed() });
+                        }
+                        // The inventory is read again next, to see whether those items are still there.
+                        self.sync_wanted = true;
+                        notes.push((
+                            "warning",
+                            format!(
+                                "{} order for {} at {:.1} is not in Manage Orders: taken as cancelled or claimed by hand; its items are checked against the inventory",
                                 if o.side == Side::Buy { "Buy" } else { "Sell" },
                                 f.product_id,
                                 o.price
-                            );
-                            self.fault(why.clone());
-                            notes.push(("error", why));
-                        }
+                            ),
+                        ));
                     }
                 }
             }
         }
         self.missing = seen_missing;
+
+        // Held items that are not in the inventory were sold, moved or used by hand. Skipped while the stash holds
+        // anything (they may be there) and for flips with something in flight.
+        let stash = self.heartbeat.as_ref().and_then(|(h, _)| h.stash).unwrap_or(0);
+        if let (Some(inv), 0) = (&s.inventory, stash) {
+            let mut by_product: HashMap<&str, Vec<&Flip>> = HashMap::new();
+            for f in open {
+                let busy = f.insta_pending || std::iter::once(&f.buy).chain(f.sells.iter()).any(|o| o.pending);
+                if f.held > 0 && !busy {
+                    by_product.entry(f.product_id.as_str()).or_default().push(f);
+                }
+            }
+            let mut gone_now: HashMap<String, i64> = HashMap::new();
+            for (pid, mut flips) in by_product {
+                let shown = self.name(pid);
+                let have: i64 = inv.iter().filter(|c| names_match(&c.name, &shown) || names_match(&c.name, pid)).map(|c| c.count).sum();
+                let held: i64 = flips.iter().map(|f| f.held).sum();
+                let mut gone = held - have;
+                // Newest first: the oldest batches keep what is left.
+                flips.sort_by_key(|f| std::cmp::Reverse(f.opened_at));
+                for f in flips {
+                    if gone <= 0 {
+                        break;
+                    }
+                    let mut n = gone.min(f.held);
+                    // A sell offer for this item that SkyBz does not know of (placed while it lost track) holds them:
+                    // it is taken over, not written off.
+                    let mut k = 0;
+                    for (i, g) in s.orders.iter().enumerate() {
+                        if n <= 0 {
+                            break;
+                        }
+                        if used[i] || g.side != Side::Sell || g.amount > n || !(names_match(&g.name, &shown) || names_match(&g.name, pid)) {
+                            continue;
+                        }
+                        used[i] = true;
+                        k += 1;
+                        out.push(Event::Adopted {
+                            flip_id: f.id.clone(),
+                            order_id: format!("{}-s{}", f.id, f.sells.len() + k),
+                            price: g.price,
+                            amount: g.amount,
+                        });
+                        notes.push((
+                            "info",
+                            format!("Found a sell offer for {}x {} at {:.1} in Manage Orders: tracking it", g.amount, shown, g.price),
+                        ));
+                        n -= g.amount;
+                        gone -= g.amount;
+                    }
+                    if n <= 0 {
+                        continue;
+                    }
+                    // Missing at two reads in a row before it is written off (an item can be on its way somewhere).
+                    if self.gone_seen.get(&f.id).is_some_and(|prev| *prev > 0) {
+                        out.push(Event::HeldGone { flip_id: f.id.clone(), amount: n });
+                    } else {
+                        gone_now.insert(f.id.clone(), n);
+                        self.sync_wanted = true;
+                    }
+                    gone -= n;
+                }
+            }
+            self.gone_seen = gone_now;
+        }
     }
+}
+
+/// The first game order not yet matched with this side, price, product and (if given) amount.
+fn find_game(orders: &[GameOrder], used: &[bool], side: Side, price: f64, amount: Option<i64>, shown: &str, product_id: &str) -> Option<usize> {
+    orders.iter().enumerate().position(|(i, g)| {
+        !used[i]
+            && g.side == side
+            && (g.price - price).abs() < PRICE_EPS
+            && amount.is_none_or(|a| g.amount == a)
+            && (names_match(&g.name, shown) || names_match(&g.name, product_id))
+    })
 }
 
 /// "ENCHANTED_COPPER_BLOCK" ≈ "Enchanted Copper Block": compares ignoring case, spaces and underscores.
@@ -751,6 +1056,7 @@ mod tests {
         let sync = SyncReport {
             orders: vec![GameOrder { side: Side::Buy, name: "Enchanted Diamond".into(), price: f.buy.price, amount: n, filled: n }],
             purse: None,
+            inventory: None,
         };
         let mut evs = Vec::new();
         x.reconcile(&sync, &[&f], &mut evs, &mut Vec::new());
@@ -769,6 +1075,7 @@ mod tests {
         let sync = SyncReport {
             orders: vec![GameOrder { side: Side::Sell, name: "Enchanted Diamond".into(), price: f.sells[0].price, amount: n, filled: n }],
             purse: None,
+            inventory: None,
         };
         let mut evs = Vec::new();
         x.reconcile(&sync, &[&f], &mut evs, &mut Vec::new());
@@ -922,13 +1229,14 @@ mod tests {
         let s = SyncReport {
             orders: vec![GameOrder { side: Side::Buy, name: "Enchanted Diamond".into(), price: 100.5, amount: 700, filled: 100 }],
             purse: None,
+            inventory: None,
         };
         x.reconcile(&s, &[&f2], &mut out, &mut Vec::new());
         assert!(matches!(out[0], Event::Filled { amount: 100, .. }), "{:?}", out);
     }
 
     #[test]
-    fn faults_stop_everything_until_resumed() {
+    fn an_unclear_answer_is_settled_from_manage_orders_instead_of_stopping() {
         let mut m = live_manager();
         let mut x = LiveExchange::new(LiveState::default());
         let acts = m.tick(0, &snap(), &[opp()], 1e9);
@@ -937,37 +1245,202 @@ mod tests {
         let c = x.next(0).unwrap();
         // Sent again (not a new one) until answered.
         assert_eq!(x.next(1000).unwrap().seq, c.seq);
-        // "Unknown": a fault; nothing more is sent.
+        // "Unknown": no fault; Manage Orders is read next.
         let r = ExecResult { outcome: "unknown".into(), reason: Some("menu closed".into()), ..ok(c.seq) };
         let c2 = x.take_inflight(c.seq).unwrap();
         let mut notes = Vec::new();
         assert!(x.translate(&c2, &r, Some(&f), &[], &mut notes).is_empty());
-        assert!(x.state.fault.is_some() && !notes.is_empty());
-        x.maybe_sync(0, true);
-        assert!(x.next(2000).is_none());
-        x.resume();
-        assert!(x.state.fault.is_none());
-        // No answer in time: a fault too.
-        x.maybe_sync(3000, true);
-        let c = x.next(3000).unwrap();
-        assert_eq!(c.kind, "sync");
-        assert!(x.next(3000 + ANSWER_TIMEOUT_MS + 1).is_none());
-        assert!(x.state.fault.as_deref().unwrap().contains("no answer"));
+        assert!(x.state.fault.is_none() && notes[0].1.contains("reading Manage Orders"));
+        x.maybe_sync(10, true);
+        assert_eq!(x.next(10).unwrap().kind, "sync");
+        // The order is there: placed.
+        let b = &f.buy;
+        let there = SyncReport {
+            orders: vec![GameOrder { side: Side::Buy, name: "Enchanted Diamond".into(), price: b.price, amount: b.amount, filled: 0 }],
+            ..SyncReport::default()
+        };
+        let mut out = Vec::new();
+        x.reconcile(&there, &[&f], &mut out, &mut Vec::new());
+        assert!(matches!(&out[0], Event::Placed { order_id, .. } if *order_id == b.id), "{:?}", out);
     }
 
     #[test]
-    fn an_order_missing_from_the_game_twice_is_a_fault() {
+    fn an_order_with_no_answer_that_is_not_in_manage_orders_was_not_placed() {
+        let mut m = live_manager();
+        let mut x = LiveExchange::new(LiveState::default());
+        let acts = m.tick(0, &snap(), &[opp()], 1e9);
+        let f = m.open_flips().next().unwrap().clone();
+        x.enqueue(&acts[0], &f, "Enchanted Diamond", 0);
+        x.next(0).unwrap();
+        // No answer in time (the game closed): no fault, and the read settles it.
+        assert!(x.next(ANSWER_TIMEOUT_MS + 1).is_none());
+        assert!(x.state.fault.is_none() && x.notes[0].1.contains("No answer"));
+        x.maybe_sync(ANSWER_TIMEOUT_MS + 2, true);
+        assert_eq!(x.next(ANSWER_TIMEOUT_MS + 2).unwrap().kind, "sync");
+        let mut out = Vec::new();
+        x.reconcile(&SyncReport::default(), &[&f], &mut out, &mut Vec::new());
+        assert!(matches!(&out[0], Event::Rejected { reason, .. } if reason.contains("not placed")), "{:?}", out);
+    }
+
+    #[test]
+    fn an_order_missing_from_the_game_twice_is_taken_as_handled_by_hand() {
         let mut m = live_manager();
         let mut x = LiveExchange::new(LiveState::default());
         round(&mut m, &mut x, 0, &mut |c| ok(c.seq));
         let f = m.open_flips().next().unwrap().clone();
         let empty = SyncReport::default();
-        x.reconcile(&empty, &[&f], &mut Vec::new(), &mut Vec::new());
-        assert!(x.state.fault.is_none());
+        let mut out = Vec::new();
+        x.reconcile(&empty, &[&f], &mut out, &mut Vec::new());
+        // Once: looked at again straight away, nothing changed yet.
+        assert!(out.is_empty() && x.sync_wanted);
         let mut notes = Vec::new();
-        x.reconcile(&empty, &[&f], &mut Vec::new(), &mut notes);
-        assert!(x.state.fault.is_some());
+        x.reconcile(&empty, &[&f], &mut out, &mut notes);
+        assert!(x.state.fault.is_none());
+        assert!(matches!(&out[0], Event::Cancelled { .. }), "{:?}", out);
         assert!(notes[0].1.contains("not in Manage Orders"));
+    }
+
+    fn cmd(kind: &str, f: &Flip, o: &Order) -> Command {
+        Command {
+            seq: 1,
+            kind: kind.into(),
+            flip_id: Some(f.id.clone()),
+            order_id: Some(o.id.clone()),
+            product_id: Some(f.product_id.clone()),
+            name: Some("Enchanted Diamond".into()),
+            side: Some(o.side),
+            price: Some(o.price),
+            new_price: Some(o.price - 1.0),
+            amount: Some(o.amount),
+            game_filled: Some(0),
+            max_coins: None,
+            new_order_id: None,
+            issued_at: 0,
+        }
+    }
+
+    #[test]
+    fn a_sell_offer_that_listed_fewer_is_shrunk_and_a_gone_claim_is_counted() {
+        let mut x = LiveExchange::new(LiveState::default());
+        let mut f = Flip {
+            id: "F1".into(),
+            product_id: "ENCHANTED_DIAMOND".into(),
+            paper: false,
+            state: FlipState::Selling,
+            opened_at: 0,
+            updated_at: 0,
+            closed_at: None,
+            close_reason: None,
+            buy: Order::new("F1-b".into(), Side::Buy, 100.0, 100, 0),
+            sells: Vec::new(),
+            held: 0,
+            bought_items: 100,
+            bought_coins: 10_000.0,
+            sold_items: 0,
+            sold_coins: 0.0,
+            expected_profit: 0.0,
+            stop_loss: false,
+            insta_pending: false,
+            stop_buying: false,
+            flip_failed: false,
+            claim_wait_until: 0,
+            sell_refusals: 0,
+            sell_wait_until: 0,
+            room_wait: false,
+            list_cap: 0,
+        };
+        let mut sell = Order::new("F1-s1".into(), Side::Sell, 200.0, 100, 0);
+        sell.state = OrderState::Placing;
+        f.sells.push(sell.clone());
+        let r = ExecResult { placed: Some(60), ..ok(1) };
+        let ev = x.translate(&cmd("place", &f, &sell), &r, Some(&f), &[], &mut Vec::new());
+        assert!(matches!(ev.as_slice(), [Event::Shrunk { by: 40, .. }, Event::Placed { .. }]), "{:?}", ev);
+        // A claim of an order no longer in Manage Orders: counted as claimed, not refused again and again.
+        let mut sold = Order::new("F1-s2".into(), Side::Sell, 200.0, 15, 0);
+        sold.state = OrderState::Filled;
+        sold.filled = 15;
+        sold.claimed = 4;
+        f.sells.push(sold.clone());
+        let r = ExecResult {
+            outcome: "rejected".into(),
+            reason: Some("sell offer for Enchanted Diamond at 200 is not in Manage Orders".into()),
+            ..ok(1)
+        };
+        let ev = x.translate(&cmd("claim", &f, &sold), &r, Some(&f), &[], &mut Vec::new());
+        assert!(matches!(ev.as_slice(), [Event::Claimed { amount: 11, .. }, Event::Released { .. }]), "{:?}", ev);
+        // A listing refused twice with none in the inventory and an empty stash: written off the second time.
+        let mut gone = Order::new("F1-s3".into(), Side::Sell, 200.0, 88, 0);
+        gone.state = OrderState::Placing;
+        f.sells.push(gone.clone());
+        let r = ExecResult { outcome: "rejected".into(), reason: Some("none in your inventory".into()), ..ok(1) };
+        let ev = x.translate(&cmd("place", &f, &gone), &r, Some(&f), &[], &mut Vec::new());
+        assert!(matches!(ev.as_slice(), [Event::Rejected { .. }]), "{:?}", ev);
+        let ev = x.translate(&cmd("place", &f, &gone), &r, Some(&f), &[], &mut Vec::new());
+        assert!(matches!(ev.as_slice(), [Event::Rejected { .. }, Event::HeldGone { amount: 88, .. }]), "{:?}", ev);
+        // Not while the stash holds some.
+        let r = ExecResult { reason: Some("none in your inventory (the stash holds 12 items)".into()), ..r };
+        for _ in 0..3 {
+            let ev = x.translate(&cmd("place", &f, &gone), &r, Some(&f), &[], &mut Vec::new());
+            assert!(matches!(ev.as_slice(), [Event::Rejected { .. }]), "{:?}", ev);
+        }
+        // Hypixel refused a re-bid part-way: settled from Manage Orders, not taken as unchanged.
+        let r = ExecResult {
+            outcome: "rejected".into(),
+            reason: Some("Hypixel said: [Bazaar] You don't have the space required to claim that!".into()),
+            ..ok(1)
+        };
+        let ev = x.translate(&cmd("reprice", &f, &f.buy.clone()), &r, Some(&f), &[], &mut Vec::new());
+        assert!(ev.is_empty() && x.sync_wanted, "{:?}", ev);
+    }
+
+    #[test]
+    fn a_sell_offer_that_timed_out_and_listed_fewer_is_found_as_placed() {
+        let mut m = live_manager();
+        let mut x = LiveExchange::new(LiveState::default());
+        round(&mut m, &mut x, 0, &mut |c| ok(c.seq));
+        let mut f = m.open_flips().next().unwrap().clone();
+        let mut sell = Order::new(format!("{}-s1", f.id), Side::Sell, 130.0, 40, 0);
+        sell.state = OrderState::Placing;
+        sell.pending = true;
+        f.sells.push(sell.clone());
+        x.check(&f.id, &sell.id, Check::Place);
+        let g = GameOrder { side: Side::Sell, name: "Enchanted Diamond".into(), price: 130.0, amount: 30, filled: 0 };
+        let s = SyncReport { orders: vec![g], ..SyncReport::default() };
+        let mut out = Vec::new();
+        x.reconcile(&s, &[&f], &mut out, &mut Vec::new());
+        assert!(matches!(out.as_slice(), [Event::Shrunk { by: 10, .. }, Event::Placed { .. }]), "{:?}", out);
+    }
+
+    #[test]
+    fn held_items_missing_from_the_inventory_are_written_off() {
+        let mut m = live_manager();
+        let mut x = LiveExchange::new(LiveState::default());
+        round(&mut m, &mut x, 0, &mut |c| ok(c.seq));
+        let mut f = m.open_flips().next().unwrap().clone();
+        f.buy.state = OrderState::Cancelled;
+        f.buy.filled = 40;
+        f.buy.claimed = 40;
+        f.held = 40;
+        let s = SyncReport { inventory: Some(vec![ItemCount { name: "Enchanted Diamond".into(), count: 15 }]), ..SyncReport::default() };
+        // Missing at one read: read again first.
+        let mut out = Vec::new();
+        x.reconcile(&s, &[&f], &mut out, &mut Vec::new());
+        assert!(out.is_empty() && x.sync_wanted, "{:?}", out);
+        let mut out = Vec::new();
+        x.reconcile(&s, &[&f], &mut out, &mut Vec::new());
+        assert!(matches!(out.as_slice(), [Event::HeldGone { amount: 25, .. }]), "{:?}", out);
+        // A sell offer SkyBz did not know of holds them: taken over instead of written off.
+        let mut x2 = LiveExchange::new(LiveState::default());
+        let g = GameOrder { side: Side::Sell, name: "Enchanted Diamond".into(), price: 130.0, amount: 25, filled: 3 };
+        let s2 = SyncReport { orders: vec![g], ..s.clone() };
+        let mut out = Vec::new();
+        x2.reconcile(&s2, &[&f], &mut out, &mut Vec::new());
+        assert!(matches!(out.as_slice(), [Event::Adopted { amount: 25, .. }]), "{:?}", out);
+        // Not while the stash holds something: the items may be there.
+        x.heartbeat(Heartbeat { stash: Some(3), ..Heartbeat::default() }, 0);
+        let mut out = Vec::new();
+        x.reconcile(&s, &[&f], &mut out, &mut Vec::new());
+        assert!(out.is_empty(), "{:?}", out);
     }
 
     #[test]

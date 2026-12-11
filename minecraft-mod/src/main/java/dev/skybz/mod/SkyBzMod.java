@@ -122,6 +122,11 @@ public final class SkyBzMod implements ClientModInitializer {
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             long now = System.currentTimeMillis();
             ctx.tick(now);
+            try {
+                ctx.sidebar = McCompat.sidebar();
+            } catch (RuntimeException e) {
+                ctx.sidebar = null;
+            }
             while (stop.consumeClick()) {
                 stopExecutor();
             }
@@ -172,13 +177,22 @@ public final class SkyBzMod implements ClientModInitializer {
                     }
                     Minecraft mc = Minecraft.getInstance();
                     try {
-                        hud.render(hudCanvas.begin(graphics, mc.font, graphics.guiWidth(), graphics.guiHeight()), System.currentTimeMillis());
+                        hud.render(hudCanvas.begin(graphics, mc.font, graphics.guiWidth(), graphics.guiHeight()), System.currentTimeMillis(),
+                                McCompat.menuOpen());
                     } catch (RuntimeException e) {
                         LOG.debug("HUD render failed: {}", e.toString());
                     } finally {
                         hudCanvas.end();
                     }
                 });
+
+        // The split dock can stand in for the scoreboard; the game's own then stays hidden (back as soon as the dock
+        // steps aside for a menu, or the option is off).
+        HudElementRegistry.replaceElement(VanillaHudElements.SCOREBOARD, vanilla -> (graphics, deltaTracker) -> {
+            if (SkyBzScreen.isOpen() || McCompat.menuOpen() || !hud.replacesScoreboard()) {
+                vanilla.extractRenderState(graphics, deltaTracker);
+            }
+        });
 
         Commands commands = new Commands(ctx);
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, buildContext) -> {

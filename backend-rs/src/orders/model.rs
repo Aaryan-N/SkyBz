@@ -125,6 +125,9 @@ pub struct Flip {
     /// in the inventory's free slots (they would spill into the stash).
     #[serde(default)]
     pub room_wait: bool,
+    /// Live: list at most this many in the next sell offer (only that many were in the inventory); 0 for no limit.
+    #[serde(default)]
+    pub list_cap: i64,
 }
 
 impl Flip {
@@ -150,6 +153,12 @@ impl Flip {
 
     pub fn live_orders(&self) -> usize {
         usize::from(self.buy.live()) + self.sells.iter().filter(|s| s.live()).count()
+    }
+
+    /// Orders taking a slot in Manage Orders: live ones, and filled ones not yet collected.
+    pub fn slot_orders(&self) -> usize {
+        let takes = |o: &Order| o.live() || (o.state == OrderState::Filled && o.unclaimed() > 0);
+        usize::from(takes(&self.buy)) + self.sells.iter().filter(|s| takes(s)).count()
     }
 
     /// Coins tied up: what the live buy order holds plus the cost of everything bought and not sold.
@@ -270,6 +279,30 @@ pub enum Event {
         flip_id: String,
         reason: String,
     },
+    /// The wait on an order (or, with an empty `order_id`, an instant sell) is over: Manage Orders showed where it
+    /// stands after an answer that never came or was unclear.
+    Released {
+        flip_id: String,
+        order_id: String,
+    },
+    /// A sell offer found in Manage Orders that SkyBz did not know of, holding this flip's items: tracked from now.
+    Adopted {
+        flip_id: String,
+        order_id: String,
+        price: f64,
+        amount: i64,
+    },
+    /// The order is for `by` fewer items than asked (a sell offer lists only what is in the inventory).
+    Shrunk {
+        flip_id: String,
+        order_id: String,
+        by: i64,
+    },
+    /// Held items that are no longer in the inventory (sold, moved or used by hand). Not counted as sold.
+    HeldGone {
+        flip_id: String,
+        amount: i64,
+    },
 }
 
 impl Action {
@@ -296,7 +329,11 @@ impl Event {
             | Event::Claimed { flip_id, .. }
             | Event::Flipped { flip_id, .. }
             | Event::InstaSold { flip_id, .. }
-            | Event::InstaSellFailed { flip_id, .. } => flip_id,
+            | Event::InstaSellFailed { flip_id, .. }
+            | Event::Released { flip_id, .. }
+            | Event::Shrunk { flip_id, .. }
+            | Event::Adopted { flip_id, .. }
+            | Event::HeldGone { flip_id, .. } => flip_id,
         }
     }
 }

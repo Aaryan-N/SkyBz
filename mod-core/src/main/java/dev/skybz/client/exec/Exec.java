@@ -30,7 +30,11 @@ public final class Exec {
 
     public record SyncOrder(String side, String name, double price, long amount, long filled) {}
 
-    public record Sync(List<SyncOrder> orders, Double purse) {}
+    /** Items in the inventory: SkyBlock id when the item has one, else its name. */
+    public record ItemCount(String name, long count) {}
+
+    /** Manage Orders as read, the purse, and the inventory (null when unknown) so held items can be checked. */
+    public record Sync(List<SyncOrder> orders, Double purse, List<ItemCount> inventory) {}
 
     /**
      * What happened. Outcome: done; rejected (nothing changed in game); cancelled (reprice: the old order is gone, the
@@ -58,7 +62,8 @@ public final class Exec {
             boolean busy,
             String message,
             Integer freeSlots,
-            Long stash) {}
+            Long stash,
+            String session) {}
 
     /**
      * A Bazaar message no command caused (a fill notice, or something the player did by hand), numbered per game

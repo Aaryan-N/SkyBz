@@ -12,6 +12,9 @@ pub enum RunMode {
     Running,
     /// Opens nothing new; keeps managing and selling what is open (winding down).
     Paused,
+    /// Empties Manage Orders: opens nothing new, cancels what is left of every buy order, sells everything bought
+    /// (still at the best price above break-even, as usual) and collects it all; then stops by itself.
+    Liquidating,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
