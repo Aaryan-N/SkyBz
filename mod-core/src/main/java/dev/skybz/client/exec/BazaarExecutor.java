@@ -574,7 +574,8 @@ public final class BazaarExecutor {
                     if (have <= 0) {
                         throw new Fail("none in your inventory" + (stash > 0 ? " (the stash holds " + stash + " items)" : ""), false);
                     }
-                    if (have > want) {
+                    // More than asked is fine up to the flip's own held items (the backend adds them to the offer).
+                    if (have > want + Math.max(0, orZero(c.extra()))) {
                         throw new Fail("a sell offer lists all " + have + " in your inventory, but the order is for " + want
                                 + " (move the extra out of the inventory)", false);
                     }

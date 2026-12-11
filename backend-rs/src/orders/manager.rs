@@ -86,6 +86,10 @@ pub fn entry_check(o: &Opportunity, r: &RiskConfig, pos: Position, cooldown_unti
     if id.starts_with("ESSENCE_") {
         return Err("essence goes to your essence balance and can't be listed".into());
     }
+    // Bought shards go to the Hunting Box, not the inventory: the same.
+    if id.starts_with("SHARD_") {
+        return Err("shards go to your Hunting Box and can't be listed".into());
+    }
     if !r.whitelist.is_empty() && !r.whitelist.iter().any(|w| w == id) {
         return Err("not on the whitelist".into());
     }
@@ -229,6 +233,19 @@ impl Manager {
             })
             .sum::<usize>()
             .max(self.game_orders.unwrap_or(0))
+    }
+
+    /// Slots to count before opening another flip: `slots_used`, plus the sell offer each flip still buying will
+    /// open (its buy order and one sell offer can be live together), so flips opened now don't later run into
+    /// Hypixel's order limit.
+    pub fn slots_reserved(&self) -> usize {
+        let ahead: usize = self
+            .flips
+            .values()
+            .filter(|f| f.state == FlipState::Buying && f.sells.iter().all(|s| !s.live()))
+            .map(|_| 1)
+            .sum();
+        self.slots_used() + ahead
     }
 
     pub fn committed(&self) -> f64 {
@@ -532,13 +549,14 @@ impl Manager {
     fn open_new(&mut self, now: i64, opps: &[Opportunity], purse: f64, out: &mut Vec<Action>) {
         let r = self.risk.clone();
         let slots = self.slots() as usize;
-        let mut used = self.slots_used();
+        let mut used = self.slots_reserved();
         let mut committed = self.committed();
         let mut purse = purse;
         let mut opened = 0;
         let positions = self.positions();
         for o in opps {
-            if opened >= r.max_new_per_update || used >= slots {
+            // A new flip takes two slots in time (its buy order, then a sell offer beside it).
+            if opened >= r.max_new_per_update || used + 2.min(slots) > slots {
                 break;
             }
             let pos = positions.get(&o.product_id).copied().unwrap_or_default();
@@ -600,7 +618,7 @@ impl Manager {
             self.notify(now, "opened", Some(&f), Some(cost), msg);
             self.flips.insert(id.clone(), f);
             self.dirty.insert(id);
-            used += 1;
+            used += 2;
             committed += cost;
             purse -= cost;
             self.placed_today += cost;
@@ -771,6 +789,14 @@ impl Manager {
                     if o.side == Side::Sell {
                         f.held += by;
                     }
+                }
+            }
+            Event::Grown { order_id, by, .. } => {
+                // A sell offer took in held items of this flip that were in the inventory beside it.
+                let by = by.min(f.held).max(0);
+                if let Some(o) = f.order_mut(&order_id) {
+                    o.amount += by;
+                    f.held -= by;
                 }
             }
             Event::HeldGone { amount, .. } => {
@@ -1069,8 +1095,11 @@ fn tend_sells(
             }
         }
     }
-    // Items in the inventory: list them (a second offer may sit beside the first while it sells).
-    if f.held > 0 && live.len() < 2 && now >= f.sell_wait_until {
+    // Items in the inventory: list them (a second offer may sit beside the first while it sells; while the flip is
+    // still buying, one only, so its buy order and sell offer take two slots at most and the rest join that offer
+    // when it is next re-listed).
+    let most = if f.state == FlipState::Buying { 1 } else { 2 };
+    if f.held > 0 && live.len() < most && now >= f.sell_wait_until {
         let price = market.unwrap_or(floor_even).max(floor_even);
         let mut amount = f.held.min((MAX_SELL_OFFER_COINS / price).floor() as i64);
         if f.list_cap > 0 {
@@ -1742,6 +1771,42 @@ mod tests {
         m.tick(80, &snap(100.0, 120.0), &[], 1e9);
         assert_eq!(m.open_flips().count(), 0);
         assert_eq!(m.control.mode, RunMode::Stopped);
+    }
+
+    #[test]
+    fn new_flips_leave_room_for_the_sell_offer_each_will_open() {
+        let mut m = live_running();
+        m.risk.max_open_orders = 4;
+        m.risk.max_new_per_update = 5;
+        let opps = [tests_support::opp("A", 100.1, 119.9), tests_support::opp("B", 100.1, 119.9), tests_support::opp("C", 100.1, 119.9)];
+        let a = m.tick(0, &snap(100.0, 120.0), &opps, 1e9);
+        let buys = a.iter().filter(|x| matches!(x, Action::Place { side: Side::Buy, .. })).count();
+        assert_eq!(buys, 2, "{:?}", a);
+        ack(&mut m, &a, 0);
+        assert_eq!((m.slots_used(), m.slots_reserved()), (2, 4));
+    }
+
+    #[test]
+    fn shards_are_never_bought() {
+        let r = RiskConfig::default();
+        let o = tests_support::opp("SHARD_HIDEONWALL", 100.1, 119.9);
+        assert!(entry_check(&o, &r, Position::default(), None, 0).unwrap_err().contains("Hunting Box"));
+    }
+
+    #[test]
+    fn grown_moves_held_items_into_the_offer() {
+        let mut m = live_running();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let id = only_flip(&m).id.clone();
+        let f = m.flips.get_mut(&id).unwrap();
+        f.held = 30;
+        let mut s = Order::new(format!("{}-s1", id), Side::Sell, 120.0, 50, 0);
+        s.state = OrderState::Open;
+        f.sells.push(s);
+        m.on_event(Event::Grown { flip_id: id.clone(), order_id: format!("{}-s1", id), by: 40 }, 1);
+        let f = only_flip(&m);
+        assert_eq!((f.held, f.sells[0].amount), (0, 80));
     }
 
     #[test]

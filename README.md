@@ -223,7 +223,8 @@ Safety, in layers:
 - **Staff checks** (SkyFlip AutoBuy's, all on): the executor switches off at once, with an alarm, when the camera
   turns without your mouse, a block appears next to you, you are caged, the hotbar slot or a menu changes without a
   key press, or you are teleported. Your own keys and mouse explain anything for 3 seconds; Hypixel's announced
-  reboot transfers ("Evacuating to Hub…") and the executor's own /privateisland do not count.
+  reboot transfers ("Evacuating to Hub…"), the executor's own /privateisland and Bazaar menus do not count. The
+  alarm names the menu that set it off.
 - **Rest cycle** (off by default, Settings page): run for 240 ± 30 minutes, log out for 120 ± 20, log back in, go to
   your island and switch the executor back on in the same mode. Being sent to the AFK lobby logs out for 5 minutes
   the same way.

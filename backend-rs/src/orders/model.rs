@@ -298,6 +298,12 @@ pub enum Event {
         order_id: String,
         by: i64,
     },
+    /// A sell offer listed `by` more items than asked: the flip's own held items, which were in the inventory too.
+    Grown {
+        flip_id: String,
+        order_id: String,
+        by: i64,
+    },
     /// Held items that are no longer in the inventory (sold, moved or used by hand). Not counted as sold.
     HeldGone {
         flip_id: String,
@@ -332,6 +338,7 @@ impl Event {
             | Event::InstaSellFailed { flip_id, .. }
             | Event::Released { flip_id, .. }
             | Event::Shrunk { flip_id, .. }
+            | Event::Grown { flip_id, .. }
             | Event::Adopted { flip_id, .. }
             | Event::HeldGone { flip_id, .. } => flip_id,
         }

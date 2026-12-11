@@ -20,7 +20,9 @@ public final class Exec {
             Long amount,
             Long gameFilled,
             Double maxCoins,
-            long issuedAt) {
+            long issuedAt,
+            /* Sell place/reprice: how many more than asked the offer may list (the flip's own items, held beside it). */
+            Long extra) {
         public boolean buy() {
             return "buy".equals(side);
         }

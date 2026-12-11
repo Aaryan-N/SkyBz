@@ -419,7 +419,10 @@ final class McGamePort implements GamePort {
         if (!idle(screen)) {
             String title = BazaarText.clean(screen.getTitle().getString());
             shown = screen.getClass().getName() + ":" + title;
-            own = acting && (screen instanceof AbstractContainerScreen<?> || screen instanceof AbstractSignEditScreen);
+            // The executor's own work, and Bazaar menus while it is switched on: it opens them (sometimes a moment
+            // before or after it counts as acting), and a staff check does not pose as the Bazaar.
+            own = (acting && (screen instanceof AbstractContainerScreen<?> || screen instanceof AbstractSignEditScreen))
+                    || (screen instanceof AbstractContainerScreen<?> && BazaarText.bazaarMenu(title));
         }
         var v = p.getDeltaMovement();
         double speed = p.getAttributeValue(net.minecraft.world.entity.ai.attributes.Attributes.MOVEMENT_SPEED);

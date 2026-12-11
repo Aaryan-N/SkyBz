@@ -33,6 +33,17 @@ public final class BazaarText {
     public static final String TITLE_ORDERS = "Bazaar Orders";
     public static final String TITLE_ORDER_OPTIONS = "Order options";
 
+    /** A Bazaar menu (the main page, a product, its amount/price/confirm screens, Manage Orders): what the executor uses. */
+    public static boolean bazaarMenu(String title) {
+        if (title == null) {
+            return false;
+        }
+        String t = clean(title);
+        return t.contains("Bazaar") || t.contains("\u279C") || t.contains(TITLE_AMOUNT) || t.contains(TITLE_BUY_PRICE)
+                || t.contains(TITLE_SELL_PRICE) || t.contains(TITLE_CONFIRM_BUY) || t.contains(TITLE_CONFIRM_SELL)
+                || t.contains(TITLE_ORDER_OPTIONS);
+    }
+
     private static final String NUM = "([0-9][0-9,]*(?:\\.[0-9]+)?)";
     private static final Pattern PRICE_PER_UNIT = Pattern.compile("(?i)price per unit:\\s*" + NUM + "\\s*coins?");
     private static final Pattern AMOUNT = Pattern.compile("(?i)^(?:order|offer|amount|selling|buying)[^:]*:\\s*" + NUM + "x");

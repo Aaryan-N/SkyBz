@@ -261,7 +261,7 @@ class BazaarExecutorTest {
     }
 
     static Exec.Command cmd(long seq, String kind, String side, double price, long amount) {
-        return new Exec.Command(seq, kind, "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, side, price, null, amount, 0L, "buy".equals(side) ? price * amount : null, 0);
+        return new Exec.Command(seq, kind, "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, side, price, null, amount, 0L, "buy".equals(side) ? price * amount : null, 0, null);
     }
 
     /** Ticks until the executor answers (or 2 minutes of game time pass). */
@@ -410,7 +410,7 @@ class BazaarExecutorTest {
     }
 
     static Exec.Command flipCmd(double sellAt) {
-        return new Exec.Command(1, "flip", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, sellAt, 1_000L, 0L, null, 0);
+        return new Exec.Command(1, "flip", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, sellAt, 1_000L, 0L, null, 0, null);
     }
 
     @Test
@@ -477,7 +477,7 @@ class BazaarExecutorTest {
     void reprice_cancels_and_places_what_is_left() {
         x.setMode(Mode.AUTO);
         game.orders.add(new FakeGame.Order("BUY", 100.1, 10_000, 2_500, 0));
-        var c = new Exec.Command(1, "reprice", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, 100.5, 10_000L, 0L, 100.5 * 10_000, 0);
+        var c = new Exec.Command(1, "reprice", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, 100.5, 10_000L, 0L, 100.5 * 10_000, 0, null);
         Exec.Result r = run(c);
         assertEquals("done", r.outcome(), r.reason());
         assertEquals(7_500L, r.placed());
@@ -491,7 +491,7 @@ class BazaarExecutorTest {
         game.searchFirst = true;
         x.setMode(Mode.AUTO);
         game.orders.add(new FakeGame.Order("BUY", 100.1, 10_000, 2_500, 0));
-        var c = new Exec.Command(1, "reprice", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, 100.5, 10_000L, 0L, 100.5 * 10_000, 0);
+        var c = new Exec.Command(1, "reprice", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 100.1, 100.5, 10_000L, 0L, 100.5 * 10_000, 0, null);
         Exec.Result r = run(c);
         assertEquals("done", r.outcome(), r.reason());
         assertEquals(List.of(new FakeGame.Order("BUY", 100.5, 7_500, 0, 0)), game.orders);
@@ -511,11 +511,24 @@ class BazaarExecutorTest {
     }
 
     @Test
+    void sell_offer_may_take_in_the_flips_own_held_items() {
+        x.setMode(Mode.AUTO);
+        game.inventory = 1_200;
+        Exec.Command c = cmd(1, "place", "sell", 119.9, 1_000);
+        c = new Exec.Command(c.seq(), c.kind(), c.flipId(), c.orderId(), c.productId(), c.name(), c.side(), c.price(), c.newPrice(), c.amount(),
+                c.gameFilled(), c.maxCoins(), c.issuedAt(), 200L);
+        Exec.Result r = run(c);
+        assertEquals("done", r.outcome(), r.reason());
+        assertEquals(1_200L, r.placed());
+        assertEquals(List.of(new FakeGame.Order("SELL", 119.9, 1_200, 0, 0)), game.orders);
+    }
+
+    @Test
     void sync_reads_manage_orders() {
         x.setMode(Mode.AUTO);
         game.orders.add(new FakeGame.Order("BUY", 1234.5, 64, 32, 0));
         game.orders.add(new FakeGame.Order("SELL", 99.9, 160, 0, 0));
-        Exec.Result r = run(new Exec.Command(1, "sync", null, null, null, null, null, null, null, null, null, null, 0));
+        Exec.Result r = run(new Exec.Command(1, "sync", null, null, null, null, null, null, null, null, null, null, 0, null));
         assertEquals("done", r.outcome(), r.reason());
         assertEquals(List.of(new Exec.SyncOrder("buy", NAME, 1234.5, 64, 32), new Exec.SyncOrder("sell", NAME, 99.9, 160, 0)), r.sync().orders());
     }
@@ -613,7 +626,7 @@ class BazaarExecutorTest {
         // A command's own messages are its result, not an observation; a fill notice always is one.
         x.setMode(Mode.AUTO);
         game.orders.add(new FakeGame.Order("BUY", 99.0, 100, 0, 0));
-        Exec.Result r = run(new Exec.Command(1, "cancel", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 99.0, null, 100L, 0L, null, 0));
+        Exec.Result r = run(new Exec.Command(1, "cancel", "F1", "F1-b", "ENCHANTED_DIAMOND", NAME, "buy", 99.0, null, 100L, 0L, null, 0, null));
         assertEquals("done", r.outcome(), r.reason());
         x.onChat("[Bazaar] Your Sell Offer for 64x Enchanted Diamond was filled!");
         now += 50;
@@ -692,7 +705,7 @@ class BazaarExecutorTest {
         Exec.Result first = run(cmd(1, "place", "buy", 100.1, 10_000));
         assertEquals("done", first.outcome());
         // The backend restarted and numbers from 1 again: a different command 1 is carried out, not answered from memory.
-        Exec.Command other = new Exec.Command(1, "place", "F9", "F9-b", "ENCHANTED_DIAMOND", NAME, "buy", 99.5, null, 64L, 0L, 99.5 * 64, 5);
+        Exec.Command other = new Exec.Command(1, "place", "F9", "F9-b", "ENCHANTED_DIAMOND", NAME, "buy", 99.5, null, 64L, 0L, 99.5 * 64, 5, null);
         Exec.Result second = run(other);
         assertEquals("done", second.outcome(), second.reason());
         assertEquals(64L, second.placed());

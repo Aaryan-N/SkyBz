@@ -124,12 +124,18 @@ faulted, the engine decides nothing (prices move; nothing could be carried out).
   While the stash holds anything, items sold by hand are not noticed: close that flip with
   `POST /api/v1/flips/{id}/forget` (or every flip with `clearOpen`).
 - **Listing.** A sell offer lists every one of the item in the inventory: with fewer than asked it lists those and
-  holds the rest; two batches of one product holding items are merged into the older one first. Refusals because
+  holds the rest; with more, the flip's own held items join the offer (a re-list after a re-bid claimed some), and
+  only items beyond those are refused. Two batches of one product holding items are merged into the older one first.
+  While a flip is still buying it has one sell offer at most. Refusals because
   the items are in the stash, or because every order slot is taken ("You reached your maximum of 21 Bazaar orders"),
   wait a minute without counting towards the three refusals that give up.
 - **Slots** in use count live orders and filled ones not yet collected, and never fall below the number of orders
-  Manage Orders showed at the last read (orders SkyBz does not know of included). A sell offer is not re-priced
-  unless its items would fit back in the inventory.
+  Manage Orders showed at the last read (orders SkyBz does not know of included). A new flip needs two free slots
+  (its buy order, then a sell offer beside it), and each flip still buying with no sell offer yet keeps one in
+  reserve, so `maxOpenOrders` is not overrun later. A sell offer is not re-priced unless its items would fit back
+  in the inventory.
+- **Never bought:** essences (`ESSENCE_*`, they go to the essence balance) and shards (`SHARD_*`, they go to the
+  Hunting Box): neither lands in the inventory, so neither could be listed.
 - **Sizing.** The scanner sizes each opportunity to `perItemCap`, so the per-product limit is the order size.
 - **Game sessions.** Each game launch is a new session: the backend reads Manage Orders and the inventory to catch
   up, and equity is counted from that point (purse + coins in orders + inventory value).

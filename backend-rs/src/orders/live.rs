@@ -51,6 +51,10 @@ pub struct Command {
     /// flip: our id for the sell offer Flip Order creates.
     #[serde(default)]
     pub new_order_id: Option<String>,
+    /// Sell place/reprice: how many more than `amount` the offer may list (the flip's own held items, in the
+    /// inventory too; a sell offer lists every one of the item there).
+    #[serde(default)]
+    pub extra: Option<i64>,
     pub issued_at: i64,
 }
 
@@ -341,8 +345,10 @@ impl LiveExchange {
             game_filled: None,
             max_coins: None,
             new_order_id: None,
+            extra: None,
             issued_at: now,
         };
+        let extra = (flip.held > 0).then_some(flip.held);
         let c = match a {
             Action::Place { order_id, side, price, amount, .. } => {
                 self.state.bases.insert(order_id.clone(), 0);
@@ -355,6 +361,7 @@ impl LiveExchange {
                     amount: Some(*amount),
                     game_filled: Some(0),
                     max_coins: (*side == Side::Buy).then(|| price * *amount as f64),
+                    extra: if *side == Side::Sell { extra } else { None },
                     ..blank
                 }
             }
@@ -370,6 +377,7 @@ impl LiveExchange {
                     amount: Some(o.amount - b),
                     game_filled: Some(o.filled - b),
                     max_coins: (*side == Side::Buy).then(|| price * o.remaining() as f64),
+                    extra: if *side == Side::Sell { extra } else { None },
                     ..blank
                 }
             }
@@ -431,6 +439,7 @@ impl LiveExchange {
                 game_filled: None,
                 max_coins: None,
                 new_order_id: None,
+                extra: None,
                 issued_at: now,
             });
         }
@@ -592,6 +601,10 @@ impl LiveExchange {
                 if let Some(p) = r.placed.filter(|p| o.side == Side::Sell && *p > 0 && *p < o.amount) {
                     out.push(Event::Shrunk { flip_id: fid.clone(), order_id: oid.clone(), by: o.amount - p });
                 }
+                // More than asked: the flip's held items, which were in the inventory too, joined the offer.
+                if let Some(p) = r.placed.filter(|p| o.side == Side::Sell && *p > o.amount) {
+                    out.push(Event::Grown { flip_id: fid.clone(), order_id: oid.clone(), by: p - o.amount });
+                }
                 out.push(Event::Placed { flip_id: fid, order_id: oid })
             }
             ("flip", "done") => out.push(Event::Flipped {
@@ -607,6 +620,11 @@ impl LiveExchange {
                 let base = match r.placed {
                     Some(p) if o.side == Side::Sell && p > 0 && p < left => {
                         out.push(Event::Shrunk { flip_id: fid.clone(), order_id: oid.clone(), by: left - p });
+                        filled
+                    }
+                    // Listed more than were left: the flip's held items joined it (the order grows by as many).
+                    Some(p) if o.side == Side::Sell && p > left => {
+                        out.push(Event::Grown { flip_id: fid.clone(), order_id: oid.clone(), by: p - left });
                         filled
                     }
                     Some(p) => (o.amount - p).max(0),
@@ -1339,6 +1357,7 @@ mod tests {
             game_filled: Some(0),
             max_coins: None,
             new_order_id: None,
+            extra: None,
             issued_at: 0,
         }
     }
@@ -1427,6 +1446,15 @@ mod tests {
         };
         let ev = x.translate(&cmd("reprice", &f, &live), &r, Some(&f), &[], &mut Vec::new());
         assert!(matches!(ev.as_slice(), [Event::Cancelled { .. }]) && x.sync_wanted, "{:?}", ev);
+        // A listing or re-list that took in the flip's held items too: the order grows by as many.
+        let mut more = Order::new("F1-s5".into(), Side::Sell, 200.0, 50, 0);
+        more.state = OrderState::Placing;
+        f.sells.push(more.clone());
+        let r = ExecResult { placed: Some(80), ..ok(1) };
+        let ev = x.translate(&cmd("place", &f, &more), &r, Some(&f), &[], &mut Vec::new());
+        assert!(matches!(ev.as_slice(), [Event::Grown { by: 30, .. }, Event::Placed { .. }]), "{:?}", ev);
+        let ev = x.translate(&cmd("reprice", &f, &more), &r, Some(&f), &[], &mut Vec::new());
+        assert!(matches!(ev.as_slice(), [Event::Grown { by: 30, .. }, Event::Repriced { .. }]), "{:?}", ev);
     }
 
     #[test]

@@ -167,6 +167,8 @@ public final class StaffCheck {
     }
 
     private static String describe(Kind kind,Snapshot a,Snapshot b){
+        // The menu's title, so a false alarm can be told from a real check afterwards.
+        if(kind==Kind.MENU)return b.screen()==null?"":b.screen().substring(b.screen().indexOf(':')+1);
         if(kind!=Kind.TELEPORT)return "";
         if(!Objects.equals(a.world(),b.world()))return "world changed";
         return String.format(java.util.Locale.ROOT,"moved %.2f sideways (limit %.2f), %+.2f up (limit %.2f); velocity %.2f/%.2f/%.2f, speed %.3f",
