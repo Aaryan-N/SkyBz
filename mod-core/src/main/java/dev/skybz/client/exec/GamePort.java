@@ -74,4 +74,9 @@ public interface GamePort {
     int inventoryCount(String productId, String name);
 
     String playerName();
+
+    /** Empty slots among the inventory's 36 main slots; -1 when it cannot be read. */
+    default int freeSlots() {
+        return -1;
+    }
 }

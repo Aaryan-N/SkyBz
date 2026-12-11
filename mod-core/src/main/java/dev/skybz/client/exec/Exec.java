@@ -56,7 +56,9 @@ public final class Exec {
             String version,
             long fillHints,
             boolean busy,
-            String message) {}
+            String message,
+            Integer freeSlots,
+            Long stash) {}
 
     /**
      * A Bazaar message no command caused (a fill notice, or something the player did by hand), numbered per game

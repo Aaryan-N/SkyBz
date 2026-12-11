@@ -36,6 +36,8 @@ class BazaarExecutorTest {
 
         /** /bz NAME shows search results first. */
         boolean searchFirst;
+        int free = 20;
+        final List<String> commands = new ArrayList<>();
 
         private Slot slot(int i, String name, String... lore) {
             return new Slot(i, name, List.of(lore), null, false, 1);
@@ -200,7 +202,16 @@ class BazaarExecutorTest {
         }
 
         @Override
+        public int freeSlots() {
+            return free;
+        }
+
+        @Override
         public void sendCommand(String command) {
+            commands.add(command);
+            if (command.equals("pickupstash")) {
+                return;
+            }
             if (command.equals("bz")) {
                 open("Bazaar ➜ Farming", slot(50, BazaarText.MANAGE_ORDERS));
             } else if (command.equals("bz " + NAME) && searchFirst) {
@@ -315,6 +326,54 @@ class BazaarExecutorTest {
         game.closeMenu();
         Exec.Result r = run(cmd(1, "place", "buy", 100.1, 10_000));
         assertEquals("unknown", r.outcome());
+    }
+
+    @Test
+    void picks_up_the_stash_between_commands_when_there_is_room() {
+        x.setMode(Mode.AUTO);
+        game.free = 2;
+        x.onChat("§eYou have §a120 §ematerials stashed away!");
+        for (int i = 0; i < 40; i++) {
+            now += 50;
+            x.tick(now);
+        }
+        assertEquals(120, x.stash);
+        assertFalse(game.commands.contains("pickupstash"), "no room: it waits");
+        game.free = 10;
+        for (int i = 0; i < 40; i++) {
+            now += 50;
+            x.tick(now);
+        }
+        assertEquals(1, game.commands.stream().filter("pickupstash"::equals).count());
+        x.onChat("You picked up all items from your material stash!");
+        now += 50;
+        x.tick(now);
+        assertEquals(0, x.stash);
+        // Nothing stashed: no more pickups.
+        now += BazaarExecutor.STASH_RETRY_MS + 1;
+        x.tick(now);
+        assertEquals(1, game.commands.stream().filter("pickupstash"::equals).count());
+    }
+
+    @Test
+    void stash_messages_are_read() {
+        assertEquals(12L, BazaarText.stash("You have 12 items stashed away!"));
+        assertEquals(1_204L, BazaarText.stash("You have 1,204 materials stashed away!"));
+        assertEquals(5L, BazaarText.stash("You still have 5 materials totalling 2 types of materials in there!"));
+        assertEquals(0L, BazaarText.stash("You picked up all items from your item stash!"));
+        assertEquals(-1L, BazaarText.stash("One or more items didn't fit in your inventory and were added to your material stash! Click here to pick them up!"));
+        assertNull(BazaarText.stash("[Bazaar] Claimed 64x Coal"));
+        assertTrue(BazaarText.stashBlocked("Couldn't unstash your material stash! Your inventory is full!"));
+    }
+
+    @Test
+    void a_buy_claim_into_a_full_inventory_is_refused_without_clicking() {
+        x.setMode(Mode.AUTO);
+        game.free = 0;
+        Exec.Result r = run(cmd(1, "claim", "buy", 100, 64));
+        assertEquals("rejected", r.outcome());
+        assertTrue(r.reason().contains("inventory is full"), r.reason());
+        assertTrue(game.clicked.isEmpty());
     }
 
     @Test

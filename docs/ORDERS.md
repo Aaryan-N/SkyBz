@@ -36,14 +36,21 @@ pays after tax. A flip is one batch of that position.
    cap, the remaining budget, the purse and the daily cap. Orders under `minOrderCoins` are skipped.
 2. **Buying.** Outbid → re-bid one tick above the best buy order that isn't ours, if the margin still clears
    `minMargin`, no more than once per `repriceIntervalSeconds` (and `maxReprices` times, if not 0: by default there
-   is no cap). Nothing is claimed while it fills. The buy order is cancelled when it is older than `maxBuyHours`,
-   when the operator cancels the flip, or when risk rises above `maxRisk` before anything is bought.
+   is no cap). A re-bid cancels the order and places a new one, so Hypixel hands over what the old one bought:
+   those items are listed at once, while the new buy order keeps going. The buy order is cancelled when it is older
+   than `maxBuyHours`, when the operator cancels the flip, or when risk rises above `maxRisk` before anything is
+   bought.
+   **Room check (live).** The executor reports free inventory slots. A re-bid, or an age/risk cancel, whose claim
+   would need more slots than are free (items ÷ 64, rounded up) waits instead (`roomWait` on the flip, one
+   "Holding the re-bid" notice); the order keeps filling and goes on to Flip Order when full. An operator Stop
+   buying goes ahead regardless. Paper flips skip the check.
 3. **Filled → Flip Order.** A completely filled buy order is turned into a sell offer with Hypixel's Flip Order
    (`useFlipOrder`): no claiming, no inventory space, one action. If Hypixel refuses, the items are claimed and
    listed instead. As soon as the buy order has filled, the next batch's buy order can go up on the same product.
 4. **Claiming** (cancelled part-filled orders, or without Flip Order): items are claimed into the inventory and
    listed. A claim that brings nothing means the inventory is full: it waits a minute, and claims the rest once
-   what fitted is listed.
+   what fitted is listed. With 0 free slots reported, buy claims wait (and the mod refuses them anyway). What
+   overflows to the stash is picked up by the mod between commands (`/pickupstash`) once enough slots are free.
 5. **Selling.** One tick below the best sell offer that isn't ours (our other batches don't count), capped at
    Hypixel's 1B per offer, never below break-even. Undercut → re-list lower, to break-even at most; after
    `maxSellHours`, down to the stop-loss price.

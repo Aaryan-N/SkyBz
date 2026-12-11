@@ -43,6 +43,12 @@ public final class ClientContext {
     /** SkyFlip AutoBuy's staff checks and rest cycle around the executor (set by the game). */
     public volatile dev.skybz.client.exec.SessionGuard guard;
     public volatile dev.skybz.client.exec.ExecutorLink link;
+    /** Price alerts and their inbox. */
+    public final dev.skybz.client.bazaar.PriceAlerts alerts = new dev.skybz.client.bazaar.PriceAlerts();
+    /** Sends a command to the server without the slash ("bz Coal", "pickupstash"); set by the game. */
+    public volatile java.util.function.Consumer<String> gameCommand = c -> {};
+    /** Opens a web page in the browser; set by the game. */
+    public volatile java.util.function.Consumer<String> openUrl = u -> {};
 
     public ClientContext(Path configDir, Supplier<String> playerName) {
         this(configDir, playerName, null);
@@ -103,8 +109,45 @@ public final class ClientContext {
         }
     }
 
+    /** Opens the Bazaar on a product (needs the Cookie Buff away from the Hub). */
+    public void openProduct(String productId) {
+        var p = client.book.get(productId);
+        gameCommand.accept("bz " + (p != null ? p.displayName() : Format.product(productId)));
+    }
+
+    public void toggleBookmark(String productId) {
+        String id = productId.toUpperCase(java.util.Locale.ROOT);
+        if (!config.bookmarks.remove(id)) {
+            config.bookmarks.add(id);
+        }
+        save();
+    }
+
+    public boolean bookmarked(String productId) {
+        return productId != null && config.bookmarks.contains(productId.toUpperCase(java.util.Locale.ROOT));
+    }
+
+    /** Days since 1970 in GMT: the Bazaar's daily limit resets at midnight GMT. */
+    static long day(long now) {
+        return Math.floorDiv(now, 86_400_000L);
+    }
+
+    /** Coins put in Bazaar orders and offers today, as seen in chat (yours and the executor's). */
+    public double dailyUsed(long now) {
+        return config.dailyDay == day(now) ? config.dailyUsedCoins : 0;
+    }
+
     /** A chat line from the server: fills of the player's own orders. */
     public void onChat(String line, long now) {
+        var seen = dev.skybz.client.exec.BazaarText.seen(dev.skybz.client.exec.BazaarText.clean(line));
+        if (seen != null && "setup".equals(seen.kind()) && seen.coins() != null) {
+            if (config.dailyDay != day(now)) {
+                config.dailyDay = day(now);
+                config.dailyUsedCoins = 0;
+            }
+            config.dailyUsedCoins += seen.coins();
+            save();
+        }
         var a = watch.onChat(line, client.book, now);
         if (a != null) {
             if (config.alertFilledSound) {
@@ -133,6 +176,22 @@ public final class ClientContext {
 
     /** Called every client tick: turns new backend notices into toasts, and checks your orders against the market. */
     public void tick(long now) {
+        var x = executor;
+        if (x != null) {
+            x.pickupStash = config.execPickupStash;
+            x.stashMinFreeSlots = config.execStashMinFreeSlots;
+        }
+        var fired = alerts.check(config.alerts, client.book, now);
+        if (!fired.isEmpty()) {
+            for (var f : fired) {
+                chat.add("Price alert: " + f.text());
+                toast(new Toast("Price alert", f.text(), Tone.INFO, now + TOAST_MS * 2));
+            }
+            if (config.alertSound) {
+                sounds.add("filled");
+            }
+            save();
+        }
         for (var a : watch.check(client.book)) {
             if (a.kind() == dev.skybz.client.bazaar.OrderWatch.Kind.OUTBID) {
                 if (config.alertOutbidChat) {

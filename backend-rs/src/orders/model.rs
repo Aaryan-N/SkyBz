@@ -121,6 +121,10 @@ pub struct Flip {
     /// Don't list or sell again before this; `i64::MAX` once it has given up (Start tries again).
     #[serde(default)]
     pub sell_wait_until: i64,
+    /// Live: a re-bid or cancel of the part-filled buy order is held back because the items it would claim don't fit
+    /// in the inventory's free slots (they would spill into the stash).
+    #[serde(default)]
+    pub room_wait: bool,
 }
 
 impl Flip {

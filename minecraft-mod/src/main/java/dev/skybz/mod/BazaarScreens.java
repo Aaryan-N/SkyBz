@@ -51,13 +51,17 @@ final class BazaarScreens {
             ScreenEvents.afterTick(screen).register(s -> safely(() -> tick(cs, seen)));
             ScreenEvents.afterExtract(screen).register((s, g, mx, my, d) -> safely(() -> draw(cs, g, mx, my)));
             ScreenMouseEvents.allowMouseClick(screen).register((s, event) -> {
+                boolean[] allow = {true};
                 safely(() -> {
                     Slot slot = hoveredSlot(cs);
-                    if (slot != null && !(slot.container instanceof Inventory) && current == cs) {
-                        overlay.onSlotClicked(menuIndex(cs, slot));
+                    if (slot != null && !(slot.container instanceof Inventory) && current == cs && !slot.getItem().isEmpty()) {
+                        ItemStack st = slot.getItem();
+                        boolean ctrlShift = event.hasControlDown() && event.hasShiftDown();
+                        allow[0] = overlay.allowClick(menuIndex(cs, slot), st.getHoverName().getString(), lore(st), null, ctrlShift,
+                                System.currentTimeMillis());
                     }
                 });
-                return true;
+                return allow[0];
             });
             ScreenEvents.remove(screen).register(s -> safely(() -> {
                 if (current == cs) {

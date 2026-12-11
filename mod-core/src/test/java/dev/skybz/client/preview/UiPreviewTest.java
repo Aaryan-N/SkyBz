@@ -61,6 +61,12 @@ class UiPreviewTest {
     void bigScreenAndBazaarOverlaysDraw() throws Exception {
         ClientContext ctx = connected("secret-token");
         SkyBzUi ui = new SkyBzUi(ctx);
+        // A small screen (1080p at GUI scale 4): the sidebar and pages scroll instead of overflowing.
+        ui.open("PACING");
+        ui.render(new Java2DCanvas(480, 270, 2), 300, 120, System.currentTimeMillis());
+        Java2DCanvas small = new Java2DCanvas(480, 270, 2);
+        ui.render(small, 300, 120, System.currentTimeMillis());
+        save(small, "small-pacing");
         for (String page : new String[] {"OVERVIEW", "MARKET", "SETTINGS"}) {
             ui.open(page);
             ui.render(new Java2DCanvas(1000, 560, 2), 300, 120, System.currentTimeMillis());

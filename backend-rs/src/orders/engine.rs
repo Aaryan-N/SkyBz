@@ -195,6 +195,7 @@ impl Orders {
         // One command per order at a time: the manager marks each order pending until its answer comes back.
         if e.live.queued() == 0 {
             let purse = e.live.purse().unwrap_or(0.0);
+            e.manager.free_slots = e.live.heartbeat.as_ref().and_then(|(h, _)| h.free_slots);
             let actions = e.manager.tick(now, snap, opps, purse);
             for a in &actions {
                 let Some(f) = e.manager.flip(action_flip_id(a)).cloned() else { continue };
@@ -436,6 +437,8 @@ impl Orders {
                 "skyblock": hb.map(|(h, _)| h.skyblock),
                 "message": hb.and_then(|(h, _)| h.message.clone()),
                 "version": hb.map(|(h, _)| h.version.clone()),
+                "freeSlots": hb.and_then(|(h, _)| h.free_slots),
+                "stash": hb.and_then(|(h, _)| h.stash),
             },
         })
     }

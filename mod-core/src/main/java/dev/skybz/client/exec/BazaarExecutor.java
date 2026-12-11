@@ -88,6 +88,16 @@ public final class BazaarExecutor {
     public volatile String player;
     public volatile boolean idle;
     public volatile String message;
+    /** Empty main inventory slots (-1: unknown). */
+    public volatile int freeSlots = -1;
+    /** Items in the stash: a count from Hypixel's messages, -1 when some went there but the count is unknown, 0 none. */
+    public volatile long stash;
+    /** Pick the stash up by itself between commands (set from the player's settings). */
+    public volatile boolean pickupStash = true;
+    /** Free slots the stash pickup needs before it tries. */
+    public volatile int stashMinFreeSlots = 4;
+    private long stashTriedAt = Long.MIN_VALUE / 2;
+    static final long STASH_RETRY_MS = 45_000;
 
     public BazaarExecutor(GamePort port, Supplier<Guards> guards, Consumer<String> say, Journal journal, Random random) {
         this.port = port;
@@ -158,12 +168,21 @@ public final class BazaarExecutor {
         purse = port.purse();
         cookie = port.boosterCookie();
         player = port.playerName();
+        freeSlots = port.freeSlots();
         List<String> chat = new ArrayList<>();
         for (String l; (l = chatIn.poll()) != null; ) {
             chat.add(l);
         }
         journal.record(m, chat);
         for (String l : chat) {
+            Long st = BazaarText.stash(l);
+            if (st != null && (st >= 0 || stash == 0)) {
+                stash = st;
+            }
+            if (BazaarText.stashBlocked(l)) {
+                // Inventory full: wait for the next try rather than asking again at once.
+                stashTriedAt = now;
+            }
             BazaarText.Seen seen = BazaarText.seen(l);
             if (seen == null) {
                 continue;
@@ -187,6 +206,16 @@ public final class BazaarExecutor {
         }
         // Never start while you have a menu open: the command waits until you close it (not a failure).
         if (now < nextCommandAt || mode == Mode.OFF || m != null) {
+            return;
+        }
+        // Items that didn't fit (a cancelled part-filled order claims what it bought) wait in the stash: pick them up
+        // between commands, when there is room, so they can be listed. Like a player clicking the chat reminder.
+        if (stashPickupDue(now)) {
+            stashTriedAt = now;
+            port.sendCommand("pickupstash");
+            Guards pacing = guards.get();
+            nextCommandAt = now + vary(pacing.commandDelayMs(), pacing.commandDelayVarianceMs());
+            journal.write("command", "pickupstash (" + (stash < 0 ? "some" : stash) + " stashed, " + freeSlots + " free slots)", null);
             return;
         }
         Exec.Command c = offered.getAndSet(null);
@@ -213,6 +242,11 @@ public final class BazaarExecutor {
         journal.write("command", c.kind() + " " + nameOf(c), c);
     }
 
+    /** Whether to send /pickupstash now: something is stashed, there is room, and it has not just tried. */
+    boolean stashPickupDue(long now) {
+        return pickupStash && stash != 0 && freeSlots >= stashMinFreeSlots && now - stashTriedAt >= STASH_RETRY_MS;
+    }
+
     private static String nameOf(Exec.Command c) {
         return c.name() == null ? "" : c.name();
     }
@@ -234,6 +268,9 @@ public final class BazaarExecutor {
         }
         if (!"sync".equals(c.kind()) && (c.name() == null || c.name().isBlank())) {
             return "no product name";
+        }
+        if ("claim".equals(c.kind()) && c.buy() && freeSlots == 0) {
+            return "your inventory is full (0 free slots): list or move items first";
         }
         boolean places = "place".equals(c.kind()) || "reprice".equals(c.kind());
         if (places && c.buy()) {

@@ -76,6 +76,15 @@ public final class SkyBzMod implements ClientModInitializer {
 
         McGamePort port = new McGamePort();
         ctx.attachExecutor(port, BuildInfo.VERSION);
+        ctx.gameCommand = port::sendCommand;
+        ctx.openUrl = url -> Minecraft.getInstance().execute(() -> {
+            try {
+                // The game's own "open this link?" prompt, which returns to the menu afterwards.
+                net.minecraft.client.gui.screens.ConfirmLinkScreen.confirmLinkNow(McCompat.currentScreen(), java.net.URI.create(url));
+            } catch (RuntimeException e) {
+                LOG.warn("Could not open {}: {}", url, e.toString());
+            }
+        });
         guard = new dev.skybz.client.exec.SessionGuard(ctx.executor, () -> ctx.config, ctx.chat::add, new GuardGame(port));
         ctx.guard = guard;
         Hotkeys hotkeys = new Hotkeys(ctx, port::sendCommand);
@@ -93,28 +102,22 @@ public final class SkyBzMod implements ClientModInitializer {
                 return;
             }
             for (Hotkeys.Action a : new Hotkeys.Action[] {Hotkeys.Action.EXEC_ASSIST, Hotkeys.Action.EXEC_AUTO, Hotkeys.Action.KILL,
-                    Hotkeys.Action.TRADING_TOGGLE}) {
+                    Hotkeys.Action.TRADING_TOGGLE, Hotkeys.Action.PICKUP_STASH}) {
                 KeyMapping k = keys.get(a);
                 if (k != null && !k.isUnbound() && k.matches(event)) {
+                    if (a == Hotkeys.Action.PICKUP_STASH) {
+                        // Bazaar Utils' stash helper: close the menu, then pick the stash up.
+                        Minecraft.getInstance().execute(() -> McCompat.setScreen(null));
+                    }
                     hotkeys.press(a, System.currentTimeMillis());
                 }
             }
         }));
-        ClientReceiveMessageEvents.GAME.register((message, actionBar) -> {
-            if (actionBar) {
-                return;
-            }
-            String text = message.getString();
-            try {
-                guard.onChat(dev.skybz.client.exec.BazaarText.clean(text), System.currentTimeMillis());
-            } catch (RuntimeException e) {
-                LOG.warn("Guard failed on a chat message", e);
-            }
-            if (ctx.executor != null) {
-                ctx.executor.onChat(text);
-            }
-            ctx.onChat(text, System.currentTimeMillis());
-        });
+        // Every server line goes to the guard, the executor and the order watch, including lines the chat cleanup hides.
+        ClientReceiveMessageEvents.ALLOW_GAME.register((message, actionBar) -> actionBar
+                || !dev.skybz.client.bazaar.ChatFilter.hide(message.getString(), ctx.config.chatHideBazaarProgress, ctx.config.chatHideStashReminders));
+        ClientReceiveMessageEvents.GAME.register((message, actionBar) -> onServerLine(message.getString(), actionBar));
+        ClientReceiveMessageEvents.GAME_CANCELED.register((message, actionBar) -> onServerLine(message.getString(), actionBar));
 
         ClientTickEvents.END_CLIENT_TICK.register(client -> {
             long now = System.currentTimeMillis();
@@ -192,7 +195,8 @@ public final class SkyBzMod implements ClientModInitializer {
                         .then(ClientCommands.argument("value", StringArgumentType.greedyString())
                                 .executes(c -> run(c, commands, sub, StringArgumentType.getString(c, "value")))));
             }
-            for (String page : List.of("orders", "positions", "flips", "market", "myorders", "activity", "executor", "strategy", "settings")) {
+            for (String page : List.of("orders", "positions", "flips", "market", "watchlist", "myorders", "alerts", "activity", "executor", "limits",
+                    "safety", "strategy", "hud", "menus", "chat", "settings")) {
                 root.then(ClientCommands.literal(page).executes(c -> {
                     pendingPage = page;
                     return 1;
@@ -204,6 +208,21 @@ public final class SkyBzMod implements ClientModInitializer {
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> ctx.start());
         ClientLifecycleEvents.CLIENT_STOPPING.register(client -> ctx.shutdown());
         LOG.info("SkyBz {} (protocol {}) loaded; backend {}", BuildInfo.VERSION, BuildInfo.PROTOCOL_VERSION, ctx.config.backendUrl);
+    }
+
+    private void onServerLine(String text, boolean actionBar) {
+        if (actionBar) {
+            return;
+        }
+        try {
+            guard.onChat(dev.skybz.client.exec.BazaarText.clean(text), System.currentTimeMillis());
+        } catch (RuntimeException e) {
+            LOG.warn("Guard failed on a chat message", e);
+        }
+        if (ctx.executor != null) {
+            ctx.executor.onChat(text);
+        }
+        ctx.onChat(text, System.currentTimeMillis());
     }
 
     private long assistPingsSeen;

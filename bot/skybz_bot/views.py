@@ -1,4 +1,4 @@
-"""Buttons: the confirmation step for dangerous actions, and the control panel under /status."""
+"""The confirmation step for dangerous actions and the shared reply helpers (the menus are in menus.py)."""
 
 import logging
 
@@ -103,46 +103,7 @@ async def confirm_kill(bot, interaction: discord.Interaction, reason=None):
 
     await ask_confirm(
         interaction,
-        "🛑 **Kill switch.** This cancels every open order, claims everything filled, and blocks all trading until you run `/resetkill`. Continue?",
+        "🛑 **Kill switch.** This cancels every open order, claims everything filled, and blocks all trading until you reset it from `/status`. Continue?",
         go,
         confirm_label="Kill everything",
     )
-
-
-class ControlPanel(discord.ui.View):
-    """Buttons under /status. Kill asks for confirmation; the others act at once."""
-
-    def __init__(self, bot, owner_id: int):
-        super().__init__(timeout=600)
-        self.bot = bot
-        self.owner_id = owner_id
-
-    async def interaction_check(self, interaction: discord.Interaction) -> bool:
-        if not self.bot.settings.allowed(interaction.user.id):
-            await interaction.response.send_message("🚫 This bot only answers its owner.", ephemeral=True)
-            return False
-        return True
-
-    @discord.ui.button(label="Start", emoji="▶️", style=discord.ButtonStyle.success)
-    async def start(self, interaction: discord.Interaction, _b):
-        await run_control(self.bot, interaction, "start")
-
-    @discord.ui.button(label="Pause", emoji="⏸️", style=discord.ButtonStyle.secondary)
-    async def pause(self, interaction: discord.Interaction, _b):
-        await run_control(self.bot, interaction, "pause")
-
-    @discord.ui.button(label="Stop", emoji="⏹️", style=discord.ButtonStyle.secondary)
-    async def stop_(self, interaction: discord.Interaction, _b):
-        await run_control(self.bot, interaction, "stop")
-
-    @discord.ui.button(label="Kill", emoji="🛑", style=discord.ButtonStyle.danger)
-    async def kill(self, interaction: discord.Interaction, _b):
-        await confirm_kill(self.bot, interaction)
-
-    @discord.ui.button(label="Refresh", emoji="🔄", style=discord.ButtonStyle.primary)
-    async def refresh(self, interaction: discord.Interaction, _b):
-        try:
-            embed = await self.bot.status_embed()
-        except BackendError as e:
-            return await backend_error(interaction, e)
-        await interaction.response.edit_message(embed=embed, view=self)

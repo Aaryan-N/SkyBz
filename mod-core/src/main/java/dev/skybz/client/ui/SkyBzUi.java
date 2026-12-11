@@ -6,7 +6,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import dev.skybz.client.ClientContext;
 import dev.skybz.client.Format;
-import dev.skybz.client.Hotkeys;
 import dev.skybz.client.bazaar.BazaarMenu;
 import dev.skybz.client.bazaar.OrderWatch;
 import dev.skybz.client.bazaar.Standing;
@@ -38,19 +37,32 @@ import java.util.Locale;
  */
 public final class SkyBzUi {
     public enum Page {
-        OVERVIEW("Overview"),
-        POSITIONS("Positions"),
-        MARKET("Market"),
-        MY_ORDERS("My orders"),
-        ACTIVITY("Activity"),
-        EXECUTOR("Executor"),
-        STRATEGY("Strategy"),
-        SETTINGS("Settings");
+        OVERVIEW("Overview", "TRADING"),
+        POSITIONS("Positions", "TRADING"),
+        MARKET("Market", "TRADING"),
+        WATCHLIST("Watchlist", "TRADING"),
+        MY_ORDERS("My orders", "TRADING"),
+        ALERTS("Price alerts", "TRADING"),
+        ACTIVITY("Activity", "TRADING"),
+        EXECUTOR("Executor", "AUTOMATION"),
+        PACING("Limits & pacing", "AUTOMATION"),
+        SAFETY("Safety & breaks", "AUTOMATION"),
+        STRATEGY("Strategy", "AUTOMATION"),
+        HUD("HUD", "SETTINGS"),
+        OVERLAYS("Bazaar menus", "SETTINGS"),
+        NOTIFICATIONS("Alerts & chat", "SETTINGS"),
+        SETTINGS("General", "SETTINGS");
 
         final String label;
+        final String group;
 
-        Page(String label) {
+        Page(String label, String group) {
             this.label = label;
+            this.group = group;
+        }
+
+        boolean settingsPage() {
+            return this == PACING || this == SAFETY || this == HUD || this == OVERLAYS || this == NOTIFICATIONS || this == SETTINGS;
         }
     }
 
@@ -70,8 +82,11 @@ public final class SkyBzUi {
     String picked;
     String marketSort = "Profit/h";
 
+    private final SettingsPages settings;
+
     public SkyBzUi(ClientContext ctx) {
         this.ctx = ctx;
+        this.settings = new SettingsPages(this);
     }
 
     public void open(String pageName) {
@@ -83,6 +98,13 @@ public final class SkyBzUi {
                 case "FLIPS" -> "MARKET";
                 case "RISK" -> "STRATEGY";
                 case "MYORDERS" -> "MY_ORDERS";
+                case "LIMITS", "PACE" -> "PACING";
+                case "BAZAAR", "MENUS" -> "OVERLAYS";
+                case "CHAT", "SOUNDS" -> "NOTIFICATIONS";
+                case "GENERAL", "CONNECTION" -> "SETTINGS";
+                case "BOOKMARKS", "WATCH" -> "WATCHLIST";
+                case "ALERT", "PRICEALERTS" -> "ALERTS";
+                case "BREAKS", "STAFF" -> "SAFETY";
                 default -> n;
             };
             for (Page p : Page.values()) {
@@ -95,6 +117,7 @@ public final class SkyBzUi {
         confirmExec = null;
         settingsLoaded = false;
         strategyLoaded = false;
+        settings.reset();
     }
 
     /** Escape closes the confirmation first; true when it was handled here. */
@@ -111,7 +134,7 @@ public final class SkyBzUi {
         confirmKill = false;
     }
 
-    private void say(String msg) {
+    void say(String msg) {
         message = msg;
         messageAt = System.currentTimeMillis();
     }
@@ -148,8 +171,8 @@ public final class SkyBzUi {
     private void draw(Canvas c, long now) {
         Theme t = ui.t;
         c.fill(0, 0, c.width(), c.height(), t.backdrop);
-        int w = Math.min(960, c.width() - 16);
-        int h = Math.min(560, c.height() - 16);
+        int w = Math.min(1000, c.width() - 16);
+        int h = Math.min(600, c.height() - 16);
         Rect win = new Rect((c.width() - w) / 2, (c.height() - h) / 2, w, h);
         ui.panel(win, t.surface, t.border);
 
@@ -184,28 +207,45 @@ public final class SkyBzUi {
         ui.badge(right, head.y() + 6, conn, ctx.client.status == BackendClient.Status.ONLINE ? t.positive : t.negative);
         ui.hline(win.x(), win.right(), head.bottom(), t.border);
 
-        // Sidebar.
-        Rect side = new Rect(win.x(), head.bottom() + 1, 96, win.h() - 23 - 16);
-        int y = side.y() + 6;
+        // Sidebar: pages in three groups.
+        Rect side = new Rect(win.x(), head.bottom() + 1, 120, win.h() - 23 - 16);
+        int rowH = Math.max(15, Math.min(18, (side.h() - 8 - 3 * 14) / Page.values().length));
+        // On a small screen the page list scrolls rather than running into the footer.
+        int sideContent = 6 + Page.values().length * rowH + 3 * 11 + 2 * 4 + 6;
+        boolean sideScrolls = sideContent > side.h();
+        int y = side.y() + 6 - (sideScrolls ? ui.beginScroll("sidebar", side, sideContent) : 0);
+        String group = null;
         for (Page p : Page.values()) {
-            Rect r = new Rect(side.x() + 4, y, side.w() - 8, 18);
+            if (!p.group.equals(group)) {
+                group = p.group;
+                if (p != Page.OVERVIEW) {
+                    y += 4;
+                }
+                ui.text(group, side.x() + 9, y + 1, t.textFaint);
+                y += 11;
+            }
+            Rect r = new Rect(side.x() + 5, y, side.w() - 10, rowH - 2);
             boolean sel = p == page;
             if (sel) {
                 ui.panel(r, Theme.alpha(t.accent, 0.18f), t.accentDim);
             } else if (ui.hovered(r)) {
                 ui.panel(r, t.surfaceHover, 0);
             }
-            ui.text(p.label, r.x() + 6, r.y() + 5, sel ? t.text : t.textDim);
+            ui.text(p.label, r.x() + 7, r.y() + (r.h() - 8) / 2, sel ? t.text : t.textDim);
             String count = sideCount(p, o);
             if (count != null) {
-                ui.textRight(count, r.right() - 5, r.y() + 5, t.accent);
+                ui.textRight(count, r.right() - 6, r.y() + (r.h() - 8) / 2, t.accent);
             }
             if (ui.clicked(r) && !confirmKill) {
                 page = p;
                 settingsLoaded = false;
                 strategyLoaded = false;
+                settings.reset();
             }
-            y += 20;
+            y += rowH;
+        }
+        if (sideScrolls) {
+            ui.endScroll("sidebar", side, sideContent);
         }
         c.fill(side.right(), side.y(), side.right() + 1, side.bottom(), t.border);
 
@@ -216,13 +256,13 @@ public final class SkyBzUi {
         String left = m != null && now - messageAt < 8000 ? m : footerText(now);
         ui.text(ui.fit(left, foot.w() - 16), foot.x() + 8, foot.y() + 5, t.textDim);
 
-        Rect body = new Rect(side.right() + 1, side.y(), win.right() - side.right() - 1, foot.y() - side.y()).inset(10, 8);
+        Rect body = new Rect(side.right() + 1, side.y(), win.right() - side.right() - 1, foot.y() - side.y()).inset(14, 12);
         if (confirmKill) {
             drawKillConfirm(body);
             return;
         }
         String problem = problem();
-        if (problem != null && page != Page.SETTINGS && page != Page.EXECUTOR && page != Page.MY_ORDERS) {
+        if (problem != null && !page.settingsPage() && page != Page.EXECUTOR && page != Page.MY_ORDERS && page != Page.WATCHLIST && page != Page.ALERTS) {
             drawProblem(body, problem);
             return;
         }
@@ -232,9 +272,11 @@ public final class SkyBzUi {
             case MARKET -> drawMarket(body);
             case MY_ORDERS -> drawMyOrders(body, now);
             case ACTIVITY -> drawActivity(body, now);
+            case WATCHLIST -> drawWatchlist(body);
+            case ALERTS -> drawAlerts(body, now);
             case EXECUTOR -> drawExecutor(body, now);
             case STRATEGY -> drawStrategy(body);
-            case SETTINGS -> drawSettings(body);
+            case PACING, SAFETY, HUD, OVERLAYS, NOTIFICATIONS, SETTINGS -> settings.draw(page, body);
         }
     }
 
@@ -242,6 +284,8 @@ public final class SkyBzUi {
         return switch (p) {
             case POSITIONS -> o == null || o.manager().open().isEmpty() ? null : String.valueOf(o.manager().open().size());
             case MY_ORDERS -> ctx.watch.size() == 0 ? null : String.valueOf(ctx.watch.size());
+            case WATCHLIST -> ctx.config.bookmarks.isEmpty() ? null : String.valueOf(ctx.config.bookmarks.size());
+            case ALERTS -> ctx.alerts.inbox().isEmpty() ? null : String.valueOf(ctx.alerts.inbox().size());
             default -> null;
         };
     }
@@ -560,7 +604,7 @@ public final class SkyBzUi {
                     ctx.client.requestProduct(f.productId());
                 }
                 x = row.x();
-                String nm = name(f.productId()) + (trading.contains(f.productId()) ? " *" : "");
+                String nm = (ctx.bookmarked(f.productId()) ? "★ " : "") + name(f.productId()) + (trading.contains(f.productId()) ? " *" : "");
                 ui.text(ui.fit(nm, colW[0] - 4), x + 2, y + 3, trading.contains(f.productId()) ? t.accent : t.text);
                 x += colW[0];
                 String[] cells = {Format.price(f.buyAt()), Format.price(f.sellAt()), Format.pct(f.margin()), Format.coins(f.profitPerHour()),
@@ -598,8 +642,28 @@ public final class SkyBzUi {
             }
             return;
         }
-        ui.text(ui.fit(name(c.productId()), r.w() - 12), x, y, t.accent);
+        ui.text(ui.fit(name(c.productId()), r.w() - 30), x, y, t.accent);
+        boolean starred = ctx.bookmarked(c.productId());
+        Rect star = new Rect(right - 14, y - 3, 14, 13);
+        ui.text(starred ? "★" : "☆", star.x() + 2, y, starred ? t.warning : t.textDim);
+        if (ui.clicked(star)) {
+            ctx.toggleBookmark(c.productId());
+            say(starred ? "Removed from the watchlist" : "Added to the watchlist");
+        }
         y += 14;
+        int bw = (r.w() - 12 - 8) / 3;
+        if (ui.button("mdOpen", new Rect(x, y, bw, 15), "Open in Bazaar", Ui.Style.SECONDARY)) {
+            ctx.openProduct(c.productId());
+        }
+        if (ui.button("mdLink", new Rect(x + bw + 4, y, bw, 15), ctx.config.linkSite, Ui.Style.SECONDARY)) {
+            ctx.openUrl.accept(dev.skybz.client.bazaar.Links.url(ctx.config.linkSite, c.productId()));
+        }
+        if (ui.button("mdAlert", new Rect(x + 2 * (bw + 4), y, bw, 15), "Set alert", Ui.Style.SECONDARY)) {
+            alertProduct = c.productId();
+            ui.setText("alPrice", Format.price(c.bestAsk()).replace(",", ""));
+            page = Page.ALERTS;
+        }
+        y += 20;
         String[][] rows = {
             {"Best buy / sell", Format.price(c.bestBid()) + " / " + Format.price(c.bestAsk())},
             {"SkyBz buys at", Format.price(c.buyAt())},
@@ -741,16 +805,6 @@ public final class SkyBzUi {
 
     // --- executor -------------------------------------------------------------------------------------------------
 
-    static final List<Double> MAX_ORDER = List.of(1e6, 2e6, 5e6, 10e6, 25e6, 50e6, 100e6);
-    static final List<Double> RESERVE = List.of(0.0, 1e6, 5e6, 10e6, 25e6, 50e6);
-    static final List<String> PER_HOUR = List.of("60", "120", "200", "400", "800");
-    /** Pace presets: click delay +/- variance, then the pause between commands +/- variance (all ms). */
-    static final List<String> PACE = List.of("Quick (400 +/-150 ms)", "Human (650 +/-250 ms)", "Careful (1000 +/-400 ms)", "Slow (1500 +/-600 ms)");
-    static final int[][] PACE_MS = {{400, 150, 2_000, 1_200}, {650, 250, 4_000, 2_500}, {1_000, 400, 8_000, 5_000}, {1_500, 600, 15_000, 8_000}};
-    static final List<String> STEP = List.of("4 s", "6 s", "10 s", "15 s");
-    static final List<String> ASSIST_WAIT = List.of("30 s", "60 s", "90 s", "180 s", "300 s");
-    static final List<String> FAILS = List.of("Never", "1", "3", "5", "10");
-
     private void drawExecutor(Rect r, long now) {
         Theme t = ui.t;
         var x = ctx.executor;
@@ -760,19 +814,19 @@ public final class SkyBzUi {
         }
         var cfg = ctx.config;
         var st = ctx.link == null ? null : ctx.link.status;
-        int labelW = 110;
-        int half = (r.w() - 12) / 2;
+        int gap = 18;
+        int half = (r.w() - gap) / 2;
         Rect leftCol = new Rect(r.x(), r.y(), half, r.h());
-        Rect rightCol = new Rect(r.x() + half + 12, r.y(), half, r.h());
+        Rect rightCol = new Rect(r.x() + half + gap, r.y(), r.w() - half - gap, r.h());
 
         // Left: mode and what it sees.
         int y = leftCol.y();
-        ui.text("Mode", leftCol.x(), y + 5, t.textDim);
-        int bx = leftCol.x() + 44;
+        y = heading(leftCol, y, "MODE");
+        int bx = leftCol.x();
         for (var m : BazaarExecutor.Mode.values()) {
             String label = m.name().charAt(0) + m.name().substring(1).toLowerCase(Locale.ROOT);
             Ui.Style style = x.mode() == m ? (m == BazaarExecutor.Mode.AUTO ? Ui.Style.DANGER : Ui.Style.PRIMARY) : Ui.Style.SECONDARY;
-            if (ui.button("mode" + m, new Rect(bx, y, 56, 18), label, style) && x.mode() != m) {
+            if (ui.button("mode" + m, new Rect(bx, y, 64, 18), label, style) && x.mode() != m) {
                 if (m == BazaarExecutor.Mode.AUTO) {
                     confirmExec = "auto";
                 } else {
@@ -781,15 +835,16 @@ public final class SkyBzUi {
                     say("Executor " + m);
                 }
             }
-            bx += 60;
+            bx += 68;
         }
-        y += 22;
+        y += 24;
         for (String line : ui.wrap("Off does nothing. Assist opens the menus and fills in each order; you click every final confirm. Auto clicks"
                 + " it too. The stop key (F10) switches it off anywhere, even in menus.", leftCol.w())) {
             ui.text(line, leftCol.x(), y, t.textFaint);
             y += 10;
         }
-        y += 6;
+        y += 4;
+        y = heading(leftCol, y, "WHAT IT SEES");
         y = row(leftCol, y, "Doing", x.activity(), t.text);
         y = row(leftCol, y, "In SkyBlock", x.skyblock ? "yes" : "no", x.skyblock ? t.positive : t.negative);
         y = row(leftCol, y, "Cookie Buff", x.cookie == null ? "can't read the tab list" : x.cookie ? "active" : "not active",
@@ -802,21 +857,18 @@ public final class SkyBzUi {
         y = row(leftCol, y, "Backend", backend, st != null && Boolean.TRUE.equals(st.live()) ? t.negative : t.textDim);
         if (st != null && st.fault() != null) {
             ui.text("Fault", leftCol.x(), y + 3, t.negative);
-            ui.textFit(st.fault(), leftCol.x() + labelW, y + 3, leftCol.w() - labelW - 74, t.negative);
-            if (ui.button("resume", new Rect(leftCol.right() - 70, y, 70, 16), "Resume", Ui.Style.SECONDARY)) {
+            ui.textFit(st.fault(), leftCol.x() + 116, y + 3, leftCol.w() - 116 - 78, t.negative);
+            if (ui.button("resume", new Rect(leftCol.right() - 72, y, 72, 16), "Resume", Ui.Style.SECONDARY)) {
                 say("Clearing the fault...");
                 ctx.client.control("resumeExecutor", null, null).thenAccept(this::say);
             }
             y += 20;
         }
-        y += 6;
-        ui.hline(leftCol.x(), leftCol.right(), y, t.border);
-        y += 8;
+        y += 4;
+        y = heading(leftCol, y, "TRADING");
         Api.Orders o = ctx.client.orders;
         boolean live = o != null && !o.manager().control().dryRun();
-        ui.text("Trading", leftCol.x(), y + 5, t.textDim);
-        if (ui.button("live", new Rect(leftCol.x() + labelW, y, 100, 18), live ? "Back to paper" : "Go live...", live ? Ui.Style.SECONDARY
-                : Ui.Style.DANGER)) {
+        if (ui.button("live", new Rect(leftCol.x(), y, 110, 18), live ? "Back to paper" : "Go live...", live ? Ui.Style.SECONDARY : Ui.Style.DANGER)) {
             if (live) {
                 say("Switching to paper...");
                 ctx.client.control("dryRun", null, true).thenAccept(this::say);
@@ -824,100 +876,69 @@ public final class SkyBzUi {
                 confirmExec = "live";
             }
         }
-        y += 22;
+        y += 24;
         for (String line : ui.wrap(live ? "Real coins. Stop the order manager and let open flips finish before switching back."
                 : "Going live needs: SkyBz stopped, no open flips, the executor in Assist or Auto, and you in SkyBlock.", leftCol.w())) {
             ui.text(line, leftCol.x(), y, t.textFaint);
             y += 10;
         }
 
-        // Right: the player's limits and pacing.
+        // Right: inventory and stash, then the limits in force.
         y = rightCol.y();
-        for (String line : ui.wrap("Your limits: checked in game before every click; the backend can't raise them.", rightCol.w())) {
-            ui.text(line, rightCol.x(), y, t.textDim);
+        y = heading(rightCol, y, "INVENTORY AND STASH");
+        int free = x.freeSlots;
+        y = row(rightCol, y, "Free slots", free < 0 ? "unknown" : free + " of 36", free < 0 ? t.textDim : free == 0 ? t.negative : free < 6 ? t.warning
+                : t.positive);
+        ui.meter(new Rect(rightCol.x() + 116, y, Math.min(160, rightCol.w() - 120), 3), free < 0 ? 0 : (36 - free) / 36.0, free < 6 ? t.warning : t.accent);
+        y += 8;
+        long stash = x.stash;
+        y = row(rightCol, y, "Stash", stash == 0 ? "empty" : stash < 0 ? "some items (count on Hypixel's next reminder)" : stash + " waiting",
+                stash == 0 ? t.textDim : t.warning);
+        int held = 0;
+        int waiting = 0;
+        if (o != null) {
+            for (Api.OpenFlip f : o.manager().open()) {
+                held += f.held();
+                if (f.buy() != null && f.buy().live() && f.buy().filled() > f.buy().claimed()) {
+                    waiting += f.buy().filled() - f.buy().claimed();
+                }
+            }
+        }
+        y = row(rightCol, y, "To list", held == 0 ? "nothing" : held + " items claimed, listed next", held == 0 ? t.textDim : t.text);
+        y = row(rightCol, y, "In part-filled orders", waiting == 0 ? "nothing" : waiting + " items (" + (waiting + 63) / 64 + " slots if claimed)",
+                t.textDim);
+        y = row(rightCol, y, "Stash pickup", cfg.execPickupStash ? "automatic at " + cfg.execStashMinFreeSlots + "+ free slots" : "off", t.textDim);
+        if (ui.button("pickStash", new Rect(rightCol.x() + 116, y + 2, 110, 16), "Pick up stash now", Ui.Style.SECONDARY)) {
+            ctx.gameCommand.accept("pickupstash");
+            say("Sent /pickupstash");
+        }
+        y += 24;
+        for (String line : ui.wrap("A cancelled or re-bid part-filled buy order claims what it bought into your inventory. SkyBz lists those items "
+                + "straight away, holds re-bids that would overflow (the order keeps filling and is flipped when full) and picks up the stash.", rightCol.w())) {
+            ui.text(line, rightCol.x(), y, t.textFaint);
             y += 10;
         }
         y += 6;
-        String max = ui.cycle("maxOrder", new Rect(rightCol.x() + labelW, y, 110, 15), Format.coins(cfg.execMaxOrderCoins), coinChoices(MAX_ORDER,
-                cfg.execMaxOrderCoins));
-        ui.text("Most per order", rightCol.x(), y + 4, t.textDim);
-        y += 19;
-        String reserve = ui.cycle("reserve", new Rect(rightCol.x() + labelW, y, 110, 15), Format.coins(cfg.execPurseReserve), coinChoices(RESERVE,
-                cfg.execPurseReserve));
-        ui.text("Purse reserve", rightCol.x(), y + 4, t.textDim);
-        y += 19;
-        if (!max.equals(Format.coins(cfg.execMaxOrderCoins)) || !reserve.equals(Format.coins(cfg.execPurseReserve))) {
-            Double maxV = Format.parseCoins(max);
-            Double resV = Format.parseCoins(reserve);
-            if (maxV != null && !max.equals(Format.coins(cfg.execMaxOrderCoins))) {
-                cfg.execMaxOrderCoins = maxV;
-            }
-            if (resV != null && !reserve.equals(Format.coins(cfg.execPurseReserve))) {
-                cfg.execPurseReserve = resV;
-            }
-            ctx.save();
-        }
-        String perHour = ui.cycle("perHour", new Rect(rightCol.x() + labelW, y, 110, 15), String.valueOf(cfg.execMaxCommandsPerHour),
-                withCurrent(PER_HOUR, String.valueOf(cfg.execMaxCommandsPerHour)));
-        ui.text("Commands per hour", rightCol.x(), y + 4, t.textDim);
-        y += 19;
-        int paceIdx = paceIndex(cfg);
-        String pace = ui.cycle("pace", new Rect(rightCol.x() + labelW, y, 150, 15), paceIdx < 0 ? cfg.execClickDelayMs + " +/-" + cfg.execClickDelayVarianceMs
-                + " ms" : PACE.get(paceIdx), PACE);
-        ui.text("Click pace", rightCol.x(), y + 4, t.textDim);
-        y += 19;
-        String step = ui.cycle("step", new Rect(rightCol.x() + labelW, y, 110, 15), cfg.execStepTimeoutSeconds + " s", withCurrent(STEP,
-                cfg.execStepTimeoutSeconds + " s"));
-        ui.text("Menu step timeout", rightCol.x(), y + 4, t.textDim);
-        y += 19;
-        String assist = ui.cycle("assistWait", new Rect(rightCol.x() + labelW, y, 110, 15), cfg.execAssistTimeoutSeconds + " s", withCurrent(
-                ASSIST_WAIT, cfg.execAssistTimeoutSeconds + " s"));
-        ui.text("Assist waits for you", rightCol.x(), y + 4, t.textDim);
-        y += 19;
-        String fails = ui.cycle("fails", new Rect(rightCol.x() + labelW, y, 110, 15), cfg.execStopAfterFailures == 0 ? "Never"
-                : String.valueOf(cfg.execStopAfterFailures), withCurrent(FAILS, String.valueOf(cfg.execStopAfterFailures)));
-        ui.text("Off after failures", rightCol.x(), y + 4, t.textDim);
-        y += 19;
-        boolean ping = ui.toggle("assistSound", new Rect(rightCol.x() + labelW, y, 60, 15), cfg.execAssistSound);
-        ui.text("Ping in Assist", rightCol.x(), y + 4, t.textDim);
-        y += 19;
-        boolean rec = ui.toggle("record", new Rect(rightCol.x() + labelW, y, 60, 15), x.journal().recording());
-        ui.text("Record menus", rightCol.x(), y + 4, t.textDim);
-        ui.textFit("config/skybz/menus.log", rightCol.x() + labelW + 50, y + 4, rightCol.w() - labelW - 50, t.textFaint);
-        if (rec != x.journal().recording()) {
-            x.journal().setRecording(rec);
-        }
-        int newPerHour = parseInt(perHour, cfg.execMaxCommandsPerHour);
-        int newPace = PACE.indexOf(pace);
-        int newStep = parseInt(step.replace(" s", ""), cfg.execStepTimeoutSeconds);
-        int newAssist = parseInt(assist.replace(" s", ""), cfg.execAssistTimeoutSeconds);
-        int newFails = "Never".equals(fails) ? 0 : parseInt(fails, cfg.execStopAfterFailures);
-        boolean changed = newPerHour != cfg.execMaxCommandsPerHour || (newPace >= 0 && newPace != paceIdx) || newStep != cfg.execStepTimeoutSeconds
-                || newAssist != cfg.execAssistTimeoutSeconds || newFails != cfg.execStopAfterFailures || ping != cfg.execAssistSound;
-        if (changed) {
-            cfg.execMaxCommandsPerHour = newPerHour;
-            if (newPace >= 0 && newPace != paceIdx) {
-                cfg.execClickDelayMs = PACE_MS[newPace][0];
-                cfg.execClickDelayVarianceMs = PACE_MS[newPace][1];
-                cfg.execCommandDelayMs = PACE_MS[newPace][2];
-                cfg.execCommandDelayVarianceMs = PACE_MS[newPace][3];
-                cfg.normalized();
-            }
-            cfg.execStepTimeoutSeconds = newStep;
-            cfg.execAssistTimeoutSeconds = newAssist;
-            cfg.execStopAfterFailures = newFails;
-            cfg.execAssistSound = ping;
-            ctx.save();
+        y = heading(rightCol, y, "YOUR LIMITS");
+        y = row(rightCol, y, "Most per order", Format.coins(cfg.execMaxOrderCoins), t.text);
+        y = row(rightCol, y, "Purse reserve", Format.coins(cfg.execPurseReserve), t.text);
+        y = row(rightCol, y, "Commands per hour", String.valueOf(cfg.execMaxCommandsPerHour), t.text);
+        y = row(rightCol, y, "Click wait", cfg.execClickDelayMs + " ± " + cfg.execClickDelayVarianceMs + " ms", t.text);
+        y = row(rightCol, y, "Between commands", SettingsPages.trim(cfg.execCommandDelayMs / 1000.0) + " ± "
+                + SettingsPages.trim(cfg.execCommandDelayVarianceMs / 1000.0) + " s", t.text);
+        if (ui.button("editLimits", new Rect(rightCol.x() + 116, y + 2, 110, 16), "Edit limits...", Ui.Style.SECONDARY)) {
+            page = Page.PACING;
+            settings.reset();
         }
 
         if (confirmExec != null) {
-            Rect box = new Rect(r.x(), r.bottom() - 50, r.w(), 48);
+            Rect box = new Rect(r.x(), r.bottom() - 52, r.w(), 50);
             ui.panel(box, t.surfaceRaised, t.negative);
             String what = confirmExec.equals("auto")
                     ? "AUTO clicks the final confirm itself, with real coins. Hypixel counts this as macroing: ban or wipe risk."
                     : "LIVE trading spends real coins, with the live Strategy limits (start small).";
-            ui.textFit(what, box.x() + 8, box.y() + 8, box.w() - 16, t.text);
-            if (ui.button("confirmExec", new Rect(box.x() + 8, box.y() + 24, 130, 18), confirmExec.equals("auto") ? "Turn on AUTO" : "Switch to LIVE",
+            ui.textFit(what, box.x() + 10, box.y() + 9, box.w() - 20, t.text);
+            if (ui.button("confirmExec", new Rect(box.x() + 10, box.y() + 26, 130, 18), confirmExec.equals("auto") ? "Turn on AUTO" : "Switch to LIVE",
                     Ui.Style.DANGER)) {
                 if (confirmExec.equals("auto")) {
                     x.setMode(BazaarExecutor.Mode.AUTO);
@@ -928,29 +949,21 @@ public final class SkyBzUi {
                 }
                 confirmExec = null;
             }
-            if (ui.button("cancelExec", new Rect(box.x() + 144, box.y() + 24, 70, 18), "Cancel", Ui.Style.SECONDARY)) {
+            if (ui.button("cancelExec", new Rect(box.x() + 146, box.y() + 26, 70, 18), "Cancel", Ui.Style.SECONDARY)) {
                 confirmExec = null;
             }
         }
     }
 
-    private static int paceIndex(dev.skybz.client.config.ClientConfig c) {
-        for (int i = 0; i < PACE_MS.length; i++) {
-            if (PACE_MS[i][0] == c.execClickDelayMs && PACE_MS[i][1] == c.execClickDelayVarianceMs && PACE_MS[i][2] == c.execCommandDelayMs
-                    && PACE_MS[i][3] == c.execCommandDelayVarianceMs) {
-                return i;
-            }
+    /** A section heading inside a page column; returns the y under it. */
+    private int heading(Rect r, int y, String title) {
+        // Air above every heading but the first in a column.
+        if (y > r.y() + 2) {
+            y += 8;
         }
-        return -1;
-    }
-
-    private static List<String> withCurrent(List<String> base, String current) {
-        if (base.contains(current) || "0".equals(current)) {
-            return base;
-        }
-        List<String> out = new ArrayList<>(base);
-        out.add(current);
-        return out;
+        ui.text(title, r.x(), y, ui.t.accent);
+        ui.hline(r.x() + ui.width(title) + 8, r.right(), y + 4, ui.t.border);
+        return y + 15;
     }
 
     private static int parseInt(String s, int fallback) {
@@ -963,14 +976,261 @@ public final class SkyBzUi {
 
     private int row(Rect r, int y, String label, String value, int color) {
         ui.text(label, r.x(), y + 3, ui.t.textDim);
-        ui.textFit(value, r.x() + 110, y + 3, r.w() - 114, color);
-        return y + 13;
+        ui.textFit(value, r.x() + 116, y + 3, r.w() - 120, color);
+        return y + 14;
     }
 
-    private static List<String> coinChoices(List<Double> base, double current) {
-        java.util.TreeSet<Double> v = new java.util.TreeSet<>(base);
-        v.add(current);
-        return v.stream().map(Format::coins).toList();
+    // --- watchlist ------------------------------------------------------------------------------------------------
+
+    /** Products whose name or id contains the query, best known first (for the add boxes). */
+    private List<Book.Product> matches(String query, int max) {
+        String q = query.trim().toLowerCase(Locale.ROOT);
+        List<Book.Product> out = new ArrayList<>();
+        if (q.length() < 2) {
+            return out;
+        }
+        for (Book.Product p : ctx.client.book.all()) {
+            if (p.displayName().toLowerCase(Locale.ROOT).contains(q) || p.id().toLowerCase(Locale.ROOT).contains(q)) {
+                out.add(p);
+            }
+        }
+        out.sort(Comparator.comparing((Book.Product p) -> !p.displayName().toLowerCase(Locale.ROOT).startsWith(q))
+                .thenComparing(p -> -(p.sellsPerHour() + p.buysPerHour())));
+        return out.subList(0, Math.min(max, out.size()));
+    }
+
+    /** A product search box with suggestions under it; returns the product picked this frame, or null. */
+    private String productPicker(String id, Rect field) {
+        String q = ui.textField(id, field, "Add a product: type its name");
+        List<Book.Product> found = matches(q, 6);
+        String chosen = null;
+        int sx = field.right() + 6;
+        int sy = field.y();
+        for (Book.Product p : found) {
+            String label = p.displayName();
+            int cw = ui.chipWidth(label, false);
+            if (sx + cw > field.x() + 2000) {
+                break;
+            }
+            if (ui.chip(id + ":" + p.id(), new Rect(sx, sy, cw, 16), label, false)) {
+                chosen = p.id();
+                ui.setText(id, "");
+            }
+            sx += cw + 4;
+        }
+        return chosen;
+    }
+
+    private void drawWatchlist(Rect r) {
+        Theme t = ui.t;
+        var cfg = ctx.config;
+        ui.text("Products you watch, with live prices and the flip after your tax. Star products on the Market page too.", r.x(), r.y(), t.textDim);
+        ui.clip(new Rect(r.x(), r.y() + 14, r.w(), 18));
+        String add = productPicker("wlAdd", new Rect(r.x(), r.y() + 14, 180, 16));
+        ui.unclip();
+        if (add != null && !ctx.bookmarked(add)) {
+            ctx.toggleBookmark(add);
+            say("Watching " + name(add));
+        }
+        if (cfg.bookmarks.isEmpty()) {
+            ui.text("Nothing yet: type a product above.", r.x(), r.y() + 42, t.textFaint);
+            return;
+        }
+        int[] colW = {0, 64, 64, 60, 70, 70, 150};
+        String[] head = {"Product", "Insta-buy", "Insta-sell", "Margin", "Bought/h", "Sold/h", ""};
+        int fixed = 0;
+        for (int i = 1; i < colW.length; i++) {
+            fixed += colW[i];
+        }
+        colW[0] = r.w() - 10 - fixed;
+        int y = r.y() + 42;
+        int x = r.x();
+        for (int i = 0; i < head.length; i++) {
+            if (i == 0) {
+                ui.text(head[i], x + 4, y, t.textFaint);
+            } else if (!head[i].isEmpty()) {
+                ui.textRight(head[i], x + colW[i] - 4, y, t.textFaint);
+            }
+            x += colW[i];
+        }
+        Rect area = new Rect(r.x(), y + 13, r.w(), r.bottom() - y - 13);
+        int rowH = 20;
+        List<String> list = List.copyOf(cfg.bookmarks);
+        int off = ui.beginScroll("watchlist", area, list.size() * rowH);
+        int ry = area.y() - off;
+        double tax = cfg.taxPercent / 100.0;
+        String remove = null;
+        for (String id : list) {
+            Rect row = new Rect(area.x(), ry, area.w() - 10, rowH - 2);
+            if (row.bottom() >= area.y() && row.y() <= area.bottom()) {
+                if (ui.hovered(row)) {
+                    ui.panel(row, t.surfaceHover, 0);
+                }
+                Book.Product p = ctx.client.book.get(id);
+                x = row.x();
+                ui.text(ui.fit(name(id), colW[0] - 8), x + 4, ry + 5, t.text);
+                x += colW[0];
+                Double ask = p == null ? null : p.bestAsk();
+                Double bid = p == null ? null : p.bestBid();
+                String margin = "-";
+                int mc = t.textDim;
+                if (ask != null && bid != null && bid > 0) {
+                    // Buy order a tick over the best bid, sell offer a tick under the best ask, tax on the sale.
+                    double buyAt = bid + 0.1;
+                    double net = (ask - 0.1) * (1 - tax) - buyAt;
+                    margin = Format.pct(net / buyAt);
+                    mc = net > 0 ? t.positive : t.negative;
+                }
+                String[] cells = {ask == null ? "-" : Format.price(ask), bid == null ? "-" : Format.price(bid), margin,
+                        p == null ? "-" : Format.coins(p.buysPerHour()), p == null ? "-" : Format.coins(p.sellsPerHour())};
+                for (int i = 0; i < cells.length; i++) {
+                    ui.textRight(cells[i], x + colW[i + 1] - 4, ry + 5, i == 2 ? mc : t.textDim);
+                    x += colW[i + 1];
+                }
+                int ax = x + 4;
+                if (ui.button("wlOpen:" + id, new Rect(ax, ry + 1, 44, 15), "Open", Ui.Style.SECONDARY)) {
+                    ctx.openProduct(id);
+                    say("Opening " + name(id) + " in the Bazaar");
+                }
+                if (ui.button("wlAlert:" + id, new Rect(ax + 48, ry + 1, 44, 15), "Alert", Ui.Style.SECONDARY)) {
+                    alertProduct = id;
+                    ui.setText("alPrice", ask == null ? "" : Format.price(ask).replace(",", ""));
+                    page = Page.ALERTS;
+                }
+                if (ui.button("wlDel:" + id, new Rect(ax + 96, ry + 1, 44, 15), "Remove", Ui.Style.GHOST)) {
+                    remove = id;
+                }
+            }
+            ry += rowH;
+        }
+        ui.endScroll("watchlist", area, list.size() * rowH);
+        if (remove != null) {
+            ctx.toggleBookmark(remove);
+            say("Stopped watching " + name(remove));
+        }
+    }
+
+    // --- price alerts ---------------------------------------------------------------------------------------------
+
+    static final List<String> ALERT_SIDES = List.of("Instant buy price", "Instant sell price");
+    static final List<String> ALERT_DIRS = List.of("falls to", "rises to");
+    /** The product picked in the new-alert form. */
+    String alertProduct;
+    String alertSide = ALERT_SIDES.get(0);
+    String alertDir = ALERT_DIRS.get(0);
+    boolean alertRepeat;
+
+    private void drawAlerts(Rect r, long now) {
+        Theme t = ui.t;
+        var cfg = ctx.config;
+        int y = r.y();
+        y = heading(r, y, "NEW ALERT");
+        ui.text("Product", r.x(), y + 4, t.textDim);
+        if (alertProduct == null) {
+            ui.clip(new Rect(r.x(), y, r.w(), 18));
+            String pick = productPicker("alProd", new Rect(r.x() + 80, y, 180, 16));
+            ui.unclip();
+            if (pick != null) {
+                alertProduct = pick;
+                Book.Product p = ctx.client.book.get(pick);
+                if (p != null && p.bestAsk() != null) {
+                    ui.setText("alPrice", Format.price(p.bestAsk()).replace(",", ""));
+                }
+            }
+        } else {
+            ui.text(name(alertProduct), r.x() + 80, y + 4, t.text);
+            if (ui.button("alChange", new Rect(r.x() + 86 + ui.width(name(alertProduct)), y, 54, 16), "Change", Ui.Style.GHOST)) {
+                alertProduct = null;
+            }
+        }
+        y += 22;
+        ui.text("When the", r.x(), y + 4, t.textDim);
+        alertSide = ui.cycle("alSide", new Rect(r.x() + 80, y, 130, 16), alertSide, ALERT_SIDES);
+        alertDir = ui.cycle("alDir", new Rect(r.x() + 216, y, 70, 16), alertDir, ALERT_DIRS);
+        String priceText = ui.textField("alPrice", new Rect(r.x() + 292, y, 80, 16), "price");
+        ui.text("coins", r.x() + 376, y + 4, t.textFaint);
+        y += 22;
+        alertRepeat = ui.toggle("alRepeat", new Rect(r.x() + 80, y, 60, 16), alertRepeat);
+        ui.text("Repeat", r.x(), y + 4, t.textDim);
+        ui.text("fires again after the price has moved away and come back", r.x() + 146, y + 4, t.textFaint);
+        y += 22;
+        Book.Product cur = alertProduct == null ? null : ctx.client.book.get(alertProduct);
+        if (cur != null) {
+            ui.text("Now: instant buy " + (cur.bestAsk() == null ? "-" : Format.price(cur.bestAsk())) + " · instant sell "
+                    + (cur.bestBid() == null ? "-" : Format.price(cur.bestBid())), r.x() + 80, y, t.textFaint);
+            y += 13;
+        }
+        Double price = Format.parseCoins(priceText);
+        if (ui.button("alAdd", new Rect(r.x() + 80, y, 80, 18), "Add alert", Ui.Style.PRIMARY)) {
+            if (alertProduct == null) {
+                say("Pick a product first.");
+            } else if (price == null || price <= 0) {
+                say("Type a price.");
+            } else {
+                cfg.alerts.add(new dev.skybz.client.config.ClientConfig.PriceAlert(alertProduct, ALERT_SIDES.indexOf(alertSide) == 0 ? "buy" : "sell",
+                        ALERT_DIRS.indexOf(alertDir) == 1, price, alertRepeat));
+                ctx.save();
+                say("Alert set: " + name(alertProduct) + " " + alertSide.toLowerCase(Locale.ROOT) + " " + alertDir + " " + Format.price(price));
+            }
+        }
+        y += 28;
+
+        // Two lists: the alerts, and what fired (the inbox).
+        int half = (r.w() - 18) / 2;
+        Rect left = new Rect(r.x(), y, half, r.bottom() - y);
+        Rect right = new Rect(r.x() + half + 18, y, r.w() - half - 18, r.bottom() - y);
+        int ly = heading(left, left.y(), "ALERTS (" + cfg.alerts.size() + ")");
+        Rect la = new Rect(left.x(), ly, left.w(), left.bottom() - ly);
+        int rowH = 20;
+        int off = ui.beginScroll("alerts", la, cfg.alerts.size() * rowH);
+        int ay = la.y() - off;
+        dev.skybz.client.config.ClientConfig.PriceAlert drop = null;
+        for (var a : List.copyOf(cfg.alerts)) {
+            Book.Product p = ctx.client.book.get(a.productId);
+            Double now0 = dev.skybz.client.bazaar.PriceAlerts.watched(a, p);
+            String text = name(a.productId) + ": " + ("buy".equals(a.side) ? "insta-buy " : "insta-sell ") + (a.above ? "≥ " : "≤ ") + Format.price(a.price)
+                    + (a.repeat ? " (repeat)" : "") + (now0 == null ? "" : " · now " + Format.price(now0));
+            ui.textFit(text, la.x(), ay + 5, la.w() - 112, a.done ? t.textFaint : t.text);
+            if (a.done && ui.button("alRearm:" + System.identityHashCode(a), new Rect(la.right() - 106, ay + 1, 50, 15), "Re-arm", Ui.Style.SECONDARY)) {
+                a.done = false;
+                ctx.save();
+            }
+            if (ui.button("alDel:" + System.identityHashCode(a), new Rect(la.right() - 54, ay + 1, 46, 15), "Delete", Ui.Style.GHOST)) {
+                drop = a;
+            }
+            ay += rowH;
+        }
+        ui.endScroll("alerts", la, cfg.alerts.size() * rowH);
+        if (drop != null) {
+            cfg.alerts.remove(drop);
+            ctx.save();
+        }
+        if (cfg.alerts.isEmpty()) {
+            ui.text("None set.", la.x(), la.y() + 4, t.textFaint);
+        }
+
+        var inbox = ctx.alerts.inbox();
+        int ry = heading(right, right.y(), "FIRED (" + inbox.size() + ")");
+        if (!inbox.isEmpty() && ui.button("alClear", new Rect(right.right() - 60, right.y() - 3, 60, 14), "Clear all", Ui.Style.GHOST)) {
+            ctx.alerts.clearInbox();
+        }
+        Rect ra = new Rect(right.x(), ry, right.w(), right.bottom() - ry);
+        int fh = 24;
+        int roff = ui.beginScroll("alertInbox", ra, inbox.size() * fh);
+        int fy = ra.y() - roff;
+        for (var f : inbox) {
+            ui.textFit(f.text(), ra.x(), fy + 2, ra.w() - 60, t.text);
+            ui.text(Format.ago(f.at(), now), ra.x(), fy + 12, t.textFaint);
+            if (ui.button("alOpen:" + System.identityHashCode(f), new Rect(ra.right() - 56, fy + 3, 48, 15), "Open", Ui.Style.SECONDARY)) {
+                ctx.openProduct(f.productId());
+                ctx.alerts.dismiss(f);
+            }
+            fy += fh;
+        }
+        ui.endScroll("alertInbox", ra, inbox.size() * fh);
+        if (inbox.isEmpty()) {
+            ui.text("Nothing has fired yet.", ra.x(), ra.y() + 4, t.textFaint);
+        }
     }
 
     // --- strategy -------------------------------------------------------------------------------------------------
@@ -1134,267 +1394,6 @@ public final class SkyBzUi {
         }
         ui.textFit("Coins: 10m, 2.5m, 500k. Percent: 4 means 4%. Saved on the backend; refused values are explained in the footer.",
                 bar.x() + 154, bar.y() + 5, bar.w() - 154, t.textFaint);
-    }
-
-    // --- settings -------------------------------------------------------------------------------------------------
-
-    static final List<String> CORNERS = List.of("Top left", "Top right", "Bottom left", "Bottom right");
-    static final List<String> ROWS = List.of("0", "2", "4", "6", "8", "10");
-    static final List<String> LAYOUTS = List.of("Compact", "Normal", "Detailed");
-    static final List<String> SCALES = List.of("Auto", "0.75", "1", "1.25", "1.5", "2");
-    static final List<String> HUD_SCALES = List.of("0.5", "0.75", "1", "1.25", "1.5", "2");
-    static final List<String> SIDES = List.of("Automatic", "Left of the menu", "Right of the menu");
-    static final List<String> TAXES = List.of("1.25% (no upgrade)", "1.125% (Flipper I)", "1% (Flipper II)");
-    static final List<String> OFFSETS = List.of("-200", "-100", "-50", "-20", "0", "20", "50", "100", "200");
-
-    private static String scaleText(float f) {
-        return f == 0 ? "Auto" : trim(f);
-    }
-
-    private void drawSettings(Rect r) {
-        Theme t = ui.t;
-        var cfg = ctx.config;
-        if (!settingsLoaded) {
-            ui.setText("url", cfg.backendUrl);
-            ui.setText("token", "");
-            ui.setText("operator", cfg.operator);
-            settingsLoaded = true;
-        }
-        int labelW = 120;
-        int half = (r.w() - 14 - 8) / 2;
-        int off = ui.beginScroll("settings", r, 760);
-        Rect a = new Rect(r.x(), r.y() - off, half, r.h());
-        Rect b = new Rect(r.x() + half + 14, r.y() - off, half, r.h());
-
-        // Left column: connection, window, HUD.
-        int y = a.y();
-        y = section(a, y, "CONNECTION");
-        int fieldW = Math.min(200, a.w() - labelW - 4);
-        ui.text("Backend address", a.x(), y + 5, t.textDim);
-        ui.textField("url", new Rect(a.x() + labelW, y, fieldW, 16), dev.skybz.client.config.ClientConfig.DEFAULT_URL);
-        y += 20;
-        ui.text("Admin token", a.x(), y + 5, t.textDim);
-        ui.textField("token", new Rect(a.x() + labelW, y, fieldW, 16), cfg.token.isEmpty() ? "paste ADMIN_TOKEN" : "set (type to replace)", 200);
-        y += 20;
-        ui.text("Audit name", a.x(), y + 5, t.textDim);
-        ui.textField("operator", new Rect(a.x() + labelW, y, fieldW, 16), "your player name");
-        y += 20;
-        if (ui.button("saveConn", new Rect(a.x() + labelW, y, 70, 16), "Save", Ui.Style.PRIMARY) || ui.key(Ui.Key.ENTER)) {
-            String url = ui.text("url").trim();
-            cfg.backendUrl = url.isEmpty() ? dev.skybz.client.config.ClientConfig.DEFAULT_URL : url;
-            String tok = ui.text("token").trim();
-            if (!tok.isEmpty()) {
-                cfg.token = tok;
-                ui.setText("token", "");
-            }
-            cfg.operator = ui.text("operator").trim();
-            ctx.save();
-            ctx.client.reset();
-            say("Saved. Connecting to " + cfg.backendUrl + "...");
-        }
-        y += 24;
-        y = section(a, y, "WINDOW");
-        String scale = choice(a, y, labelW, "Window scale", "uiScale", scaleText(cfg.uiScale), SCALES);
-        y += 19;
-        String theme = choice(a, y, labelW, "Theme", "theme", Theme.palette(cfg.theme).name(), Theme.names());
-        y += 23;
-        y = section(a, y, "HUD");
-        boolean hud = toggle(a, y, labelW, "Show the HUD", "hud", cfg.hudEnabled);
-        y += 19;
-        String layout = choice(a, y, labelW, "Layout", "hudLayout", LAYOUTS.get(cfg.hudLayout), LAYOUTS);
-        y += 19;
-        String hudScale = choice(a, y, labelW, "HUD scale", "hudScale", trim(cfg.hudScale), withCurrent(HUD_SCALES, trim(cfg.hudScale)));
-        y += 19;
-        String corner = choice(a, y, labelW, "Corner", "corner", CORNERS.get(cfg.hudCorner), CORNERS);
-        y += 19;
-        String offX = choice(a, y, labelW, "Move right / left", "offX", String.valueOf(cfg.hudOffsetX), withCurrent(OFFSETS, String.valueOf(cfg.hudOffsetX)));
-        y += 19;
-        String offY = choice(a, y, labelW, "Move down / up", "offY", String.valueOf(cfg.hudOffsetY), withCurrent(OFFSETS, String.valueOf(cfg.hudOffsetY)));
-        y += 19;
-        String rows = choice(a, y, labelW, "Positions listed", "rows", String.valueOf(cfg.hudRows), withCurrent(ROWS, String.valueOf(cfg.hudRows)));
-        y += 19;
-        boolean showExec = toggle(a, y, labelW, "Executor section", "hudExec", cfg.hudShowExecutor);
-        y += 19;
-        boolean showWatched = toggle(a, y, labelW, "Your orders section", "hudWatched", cfg.hudShowWatched);
-        y += 19;
-        boolean showOpps = toggle(a, y, labelW, "Best opportunities", "hudOpps", cfg.hudShowOpportunities);
-        int leftEnd = y + 19;
-
-        // Right column: overlays, alerts, tax, keys.
-        y = b.y();
-        y = section(b, y, "BAZAAR MENU OVERLAYS");
-        boolean overlays = toggle(b, y, labelW, "Overlays", "overlays", cfg.overlays);
-        y += 19;
-        boolean panel = toggle(b, y, labelW, "Side panel", "overlayPanel", cfg.overlayPanel);
-        y += 19;
-        boolean highlight = toggle(b, y, labelW, "Colour your orders", "overlayHighlight", cfg.overlayHighlight);
-        y += 19;
-        boolean tips = toggle(b, y, labelW, "Tooltip lines", "overlayTooltips", cfg.overlayTooltips);
-        y += 19;
-        String sideC = choice(b, y, labelW, "Panel side", "overlaySide", SIDES.get(cfg.overlaySide), SIDES);
-        y += 19;
-        String oScale = choice(b, y, labelW, "Panel scale", "overlayScale", trim(cfg.overlayScale), withCurrent(HUD_SCALES, trim(cfg.overlayScale)));
-        y += 23;
-        y = section(b, y, "ALERTS AND TOASTS");
-        boolean outChat = toggle(b, y, labelW, "Outbid in chat", "outChat", cfg.alertOutbidChat);
-        y += 19;
-        boolean outSound = toggle(b, y, labelW, "Outbid sound", "outSound", cfg.alertOutbidSound);
-        y += 19;
-        boolean fillSound = toggle(b, y, labelW, "Filled sound", "fillSound", cfg.alertFilledSound);
-        y += 19;
-        boolean toasts = toggle(b, y, labelW, "Toasts", "toasts", cfg.toasts);
-        y += 19;
-        boolean fills = toggle(b, y, labelW, "Toast every fill", "fills", cfg.toastFills);
-        y += 19;
-        String tax = choice(b, y, labelW, "Your Bazaar tax", "tax", TAXES.get(taxIndex(cfg.taxPercent)), TAXES);
-        y += 23;
-        y = drawProtections(b, y, labelW) + 8;
-        y = section(b, y, "KEYS (Options > Controls > SkyBz)");
-        ui.text("Open this window: Right Control · Executor off: F10", b.x(), y, t.textDim);
-        y += 11;
-        for (String line : ui.wrap("Also: " + String.join(" · ", java.util.Arrays.stream(Hotkeys.Action.values()).map(k -> k.description).toList()),
-                b.w())) {
-            ui.text(line, b.x(), y, t.textFaint);
-            y += 10;
-        }
-        ui.endScroll("settings", r, Math.max(y, leftEnd) - (r.y() - off) + 6);
-
-        boolean changed = hud != cfg.hudEnabled || !layout.equals(LAYOUTS.get(cfg.hudLayout)) || !hudScale.equals(trim(cfg.hudScale))
-                || CORNERS.indexOf(corner) != cfg.hudCorner || !offX.equals(String.valueOf(cfg.hudOffsetX)) || !offY.equals(String.valueOf(cfg.hudOffsetY))
-                || !rows.equals(String.valueOf(cfg.hudRows)) || showExec != cfg.hudShowExecutor || showWatched != cfg.hudShowWatched
-                || showOpps != cfg.hudShowOpportunities || overlays != cfg.overlays || panel != cfg.overlayPanel || highlight != cfg.overlayHighlight
-                || tips != cfg.overlayTooltips || SIDES.indexOf(sideC) != cfg.overlaySide || !oScale.equals(trim(cfg.overlayScale))
-                || outChat != cfg.alertOutbidChat || outSound != cfg.alertOutbidSound || fillSound != cfg.alertFilledSound || toasts != cfg.toasts
-                || fills != cfg.toastFills || TAXES.indexOf(tax) != taxIndex(cfg.taxPercent) || !theme.equals(cfg.theme)
-                || !scale.equals(scaleText(cfg.uiScale));
-        if (changed) {
-            cfg.hudEnabled = hud;
-            cfg.hudLayout = Math.max(0, LAYOUTS.indexOf(layout));
-            cfg.hudScale = parseFloat(hudScale, cfg.hudScale);
-            cfg.hudCorner = Math.max(0, CORNERS.indexOf(corner));
-            cfg.hudOffsetX = parseInt(offX, cfg.hudOffsetX);
-            cfg.hudOffsetY = parseInt(offY, cfg.hudOffsetY);
-            cfg.hudRows = parseInt(rows, cfg.hudRows);
-            cfg.hudShowExecutor = showExec;
-            cfg.hudShowWatched = showWatched;
-            cfg.hudShowOpportunities = showOpps;
-            cfg.overlays = overlays;
-            cfg.overlayPanel = panel;
-            cfg.overlayHighlight = highlight;
-            cfg.overlayTooltips = tips;
-            cfg.overlaySide = Math.max(0, SIDES.indexOf(sideC));
-            cfg.overlayScale = parseFloat(oScale, cfg.overlayScale);
-            cfg.alertOutbidChat = outChat;
-            cfg.alertOutbidSound = outSound;
-            cfg.alertFilledSound = fillSound;
-            cfg.toasts = toasts;
-            cfg.toastFills = fills;
-            cfg.taxPercent = new double[] {1.25, 1.125, 1.0}[Math.max(0, TAXES.indexOf(tax))];
-            cfg.theme = theme;
-            cfg.uiScale = "Auto".equals(scale) ? 0f : parseFloat(scale, cfg.uiScale);
-            ctx.save();
-        }
-    }
-
-    static final List<String> CLICK_MS = List.of("300", "400", "500", "650", "800", "1000", "1500", "2000");
-    static final List<String> CLICK_VAR_MS = List.of("0", "100", "150", "250", "400", "600");
-    static final List<String> COMMAND_S = List.of("1", "2", "4", "8", "15", "30");
-    static final List<String> COMMAND_VAR_S = List.of("0", "1", "2.5", "5", "8", "15");
-    static final List<String> RUN_MIN = List.of("30", "60", "120", "180", "240", "360");
-    static final List<String> RUN_VAR_MIN = List.of("0", "10", "20", "30", "60");
-    static final List<String> BREAK_MIN = List.of("10", "20", "30", "60", "120");
-    static final List<String> BREAK_VAR_MIN = List.of("0", "5", "10", "20", "30");
-
-    /**
-     * The executor's pacing (SkyFlip AutoBuy's delays: base +/- uniform variance, fresh for every action), its staff
-     * checks and its rest cycle. Returns where the section ends.
-     */
-    private int drawProtections(Rect a, int y, int labelW) {
-        Theme t = ui.t;
-        var cfg = ctx.config;
-        y = section(a, y, "EXECUTOR PACING (from SkyFlip AutoBuy)");
-        String click = choice(a, y, labelW, "Wait before a click, ms", "clickMs", String.valueOf(cfg.execClickDelayMs), withCurrent(CLICK_MS,
-                String.valueOf(cfg.execClickDelayMs)));
-        y += 19;
-        String clickVar = choice(a, y, labelW, "   +/- random, ms", "clickVar", String.valueOf(cfg.execClickDelayVarianceMs), withCurrent(CLICK_VAR_MS,
-                String.valueOf(cfg.execClickDelayVarianceMs)));
-        y += 19;
-        String cmd = choice(a, y, labelW, "Between commands, s", "cmdS", trim(cfg.execCommandDelayMs / 1000f), withCurrent(COMMAND_S,
-                trim(cfg.execCommandDelayMs / 1000f)));
-        y += 19;
-        String cmdVar = choice(a, y, labelW, "   +/- random, s", "cmdVar", trim(cfg.execCommandDelayVarianceMs / 1000f), withCurrent(COMMAND_VAR_S,
-                trim(cfg.execCommandDelayVarianceMs / 1000f)));
-        y += 19;
-        for (String line : ui.wrap("Each click waits from the moment its menu appears, as a player reads it first.", a.w())) {
-            ui.text(line, a.x(), y, t.textFaint);
-            y += 10;
-        }
-        y += 4;
-        y = section(a, y, "STAFF CHECKS (executor stops at once)");
-        boolean rot = toggle(a, y, labelW, "Camera turned", "scRot", cfg.staffCheckRotation);
-        y += 19;
-        boolean blocks = toggle(a, y, labelW, "Block placed next to you", "scBlocks", cfg.staffCheckBlocks);
-        y += 19;
-        boolean cage = toggle(a, y, labelW, "Caged", "scCage", cfg.staffCheckCage);
-        y += 19;
-        boolean hotbar = toggle(a, y, labelW, "Hotbar / menu changed", "scHotbar", cfg.staffCheckHotbarMenu);
-        y += 19;
-        boolean tp = toggle(a, y, labelW, "Teleported", "scTp", cfg.staffCheckTeleport);
-        y += 19;
-        var guard = ctx.guard;
-        String last = guard == null ? null : guard.lastStaffCheck();
-        ui.textFit(last == null ? "None seen this session." : "Last seen: " + last, a.x(), y, a.w(), last == null ? t.textFaint : t.negative);
-        y += 14;
-        y = section(a, y, "REST CYCLE (log out for breaks)");
-        boolean restOn = toggle(a, y, labelW, "Take breaks", "restOn", cfg.restCycle);
-        y += 19;
-        String run = choice(a, y, labelW, "Run for, min", "restRun", String.valueOf(cfg.restFlipMinutes), withCurrent(RUN_MIN,
-                String.valueOf(cfg.restFlipMinutes)));
-        y += 19;
-        String runVar = choice(a, y, labelW, "   +/- random, min", "restRunVar", String.valueOf(cfg.restFlipVarianceMinutes), withCurrent(RUN_VAR_MIN,
-                String.valueOf(cfg.restFlipVarianceMinutes)));
-        y += 19;
-        String brk = choice(a, y, labelW, "Break for, min", "restBreak", String.valueOf(cfg.restBreakMinutes), withCurrent(BREAK_MIN,
-                String.valueOf(cfg.restBreakMinutes)));
-        y += 19;
-        String brkVar = choice(a, y, labelW, "   +/- random, min", "restBreakVar", String.valueOf(cfg.restBreakVarianceMinutes), withCurrent(
-                BREAK_VAR_MIN, String.valueOf(cfg.restBreakVarianceMinutes)));
-        y += 19;
-        ui.textFit(guard == null ? "" : "Now: " + guard.restStatus(System.currentTimeMillis()), a.x(), y, a.w(), t.textDim);
-        y += 12;
-
-        int newClick = parseInt(click, cfg.execClickDelayMs);
-        int newClickVar = parseInt(clickVar, cfg.execClickDelayVarianceMs);
-        int newCmd = Math.round(parseFloat(cmd, cfg.execCommandDelayMs / 1000f) * 1000);
-        int newCmdVar = Math.round(parseFloat(cmdVar, cfg.execCommandDelayVarianceMs / 1000f) * 1000);
-        long newRun = parseInt(run, (int) cfg.restFlipMinutes);
-        long newRunVar = parseInt(runVar, (int) cfg.restFlipVarianceMinutes);
-        long newBrk = parseInt(brk, (int) cfg.restBreakMinutes);
-        long newBrkVar = parseInt(brkVar, (int) cfg.restBreakVarianceMinutes);
-        boolean changed = newClick != cfg.execClickDelayMs || newClickVar != cfg.execClickDelayVarianceMs || newCmd != cfg.execCommandDelayMs
-                || newCmdVar != cfg.execCommandDelayVarianceMs || rot != cfg.staffCheckRotation || blocks != cfg.staffCheckBlocks
-                || cage != cfg.staffCheckCage || hotbar != cfg.staffCheckHotbarMenu || tp != cfg.staffCheckTeleport || restOn != cfg.restCycle
-                || newRun != cfg.restFlipMinutes || newRunVar != cfg.restFlipVarianceMinutes || newBrk != cfg.restBreakMinutes
-                || newBrkVar != cfg.restBreakVarianceMinutes;
-        if (changed) {
-            cfg.execClickDelayMs = newClick;
-            cfg.execClickDelayVarianceMs = newClickVar;
-            cfg.execCommandDelayMs = newCmd;
-            cfg.execCommandDelayVarianceMs = newCmdVar;
-            cfg.staffCheckRotation = rot;
-            cfg.staffCheckBlocks = blocks;
-            cfg.staffCheckCage = cage;
-            cfg.staffCheckHotbarMenu = hotbar;
-            cfg.staffCheckTeleport = tp;
-            cfg.restCycle = restOn;
-            cfg.restFlipMinutes = newRun;
-            cfg.restFlipVarianceMinutes = newRunVar;
-            cfg.restBreakMinutes = newBrk;
-            cfg.restBreakVarianceMinutes = newBrkVar;
-            cfg.normalized();
-            ctx.save();
-        }
-        return y;
     }
 
     private static int taxIndex(double tax) {

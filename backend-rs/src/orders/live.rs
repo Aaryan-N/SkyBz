@@ -105,6 +105,10 @@ pub struct Heartbeat {
     pub fill_hints: u64,
     pub busy: bool,
     pub message: Option<String>,
+    /// Empty slots in the player's inventory (the 36 main slots).
+    pub free_slots: Option<i64>,
+    /// Items waiting in the player's stash (Hypixel's "You have N items stashed away!").
+    pub stash: Option<i64>,
 }
 
 /// A Bazaar message the game showed that no executor command caused: Hypixel's fill notices, and whatever the player

@@ -114,6 +114,36 @@ public final class BazaarText {
             "too many orders",
             "is not available");
 
+    private static final java.util.regex.Pattern STASH_COUNT = java.util.regex.Pattern.compile(
+            "(?i)you (?:have|still have) ([\\d,]+) (?:items?|materials?)(?: stashed away| totalling| in there)");
+
+    /**
+     * Items waiting in the stash, from Hypixel's stash messages (as on the SkyBlock wiki): the minute reminder "You
+     * have 12 materials stashed away!", "You still have 5 items in there!", 0 for "You picked up all items from your
+     * material stash!" and -1 ("some, count unknown") for "One or more items didn't fit in your inventory and were
+     * added to your material stash!". Null for any other line.
+     */
+    public static Long stash(String line) {
+        String l = clean(line);
+        java.util.regex.Matcher m = STASH_COUNT.matcher(l);
+        if (m.find()) {
+            return (long) number(m.group(1));
+        }
+        String low = l.toLowerCase(Locale.ROOT);
+        if (low.startsWith("you picked up all items from your") && low.contains("stash")) {
+            return 0L;
+        }
+        if (low.contains("didn't fit in your inventory") && low.contains("stash")) {
+            return -1L;
+        }
+        return null;
+    }
+
+    /** Hypixel could not empty the stash: "Couldn't unstash your material stash! Your inventory is full!" */
+    public static boolean stashBlocked(String line) {
+        return clean(line).toLowerCase(Locale.ROOT).startsWith("couldn't unstash");
+    }
+
     /** "1,234.5" → 1234.5 */
     public static double number(String s) {
         return Double.parseDouble(s.replace(",", ""));

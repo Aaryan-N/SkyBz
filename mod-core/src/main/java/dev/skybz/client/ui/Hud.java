@@ -21,6 +21,9 @@ import java.util.Locale;
  *   <li><b>Normal:</b> adds purse, slots and money in orders, buy and sell progress bars, the executor's line, your own
  *       orders from Manage Orders, and warnings.
  *   <li><b>Detailed:</b> adds prices, cost and expected profit for every position, and the best opportunities.
+ *   <li><b>Dock:</b> a full-height panel down one side of the screen (SkyBz runs on a flipping-only account): the
+ *       account, every position with prices and queue, the executor, inventory and stash, your orders, the watchlist,
+ *       the best opportunities and recent activity, trimmed from the bottom when the screen is short.
  * </ul>
  *
  * Toasts for sales, fills, outbids, stop-losses, errors and kill switch changes stack beside it. Draws only.
@@ -33,7 +36,10 @@ public final class Hud {
         this.ctx = ctx;
     }
 
-    static final int[] WIDTHS = {170, 220, 270};
+    static final int[] WIDTHS = {180, 230, 280};
+    /** Inner padding of the panels. */
+    static final int PAD_X = 8;
+    static final int PAD_Y = 7;
 
     public void render(Canvas c, long now) {
         boolean panel = ctx.config.hudEnabled && (ctx.config.hudWhenOffline || ctx.client.status == BackendClient.Status.ONLINE);
@@ -58,6 +64,10 @@ public final class Hud {
     }
 
     private void layout(int cw, int ch, boolean panel, List<ClientContext.Toast> toasts, long now) {
+        if (ctx.config.hudLayout == 3) {
+            layoutDock(cw, ch, panel, toasts, now);
+            return;
+        }
         int corner = ctx.config.hudCorner;
         boolean right = corner == 1 || corner == 3;
         boolean bottom = corner >= 2;
@@ -74,11 +84,38 @@ public final class Hud {
             y = bottom ? r.y() - 3 : r.bottom() + 3;
         }
         for (ClientContext.Toast t : toasts) {
-            int lines = Math.max(1, ui.wrap(t.body() == null ? "" : t.body(), w - 10).size());
-            int h = 14 + 10 * Math.min(3, lines);
+            int h = toastHeight(t, w);
             Rect r = new Rect(x, bottom ? y - h : y, w, h);
             drawToast(r, t, now);
-            y = bottom ? r.y() - 3 : r.bottom() + 3;
+            y = bottom ? r.y() - 4 : r.bottom() + 4;
+        }
+    }
+
+    private int toastHeight(ClientContext.Toast t, int w) {
+        int lines = Math.max(1, ui.wrap(t.body() == null ? "" : t.body(), w - 2 * PAD_X).size());
+        return 2 * PAD_Y + 12 + 10 * Math.min(3, lines);
+    }
+
+    /** The dock: full height, one side; sections are dropped from the least important up when they don't fit. */
+    private void layoutDock(int cw, int ch, boolean panel, List<ClientContext.Toast> toasts, long now) {
+        boolean right = ctx.config.hudCorner == 1 || ctx.config.hudCorner == 3;
+        int w = Math.max(190, Math.min(cw / 2, cw * ctx.config.hudDockWidth / 100));
+        int x = right ? cw - w : 0;
+        if (panel) {
+            Rect r = new Rect(x, 0, w, ch);
+            List<Row> rows = dockRows(now, ch - 2 * PAD_Y - 4, w);
+            Theme t = ui.t;
+            ui.panel(r, t.overlay, t.border);
+            drawRows(r, rows, right ? -1 : 1);
+        }
+        // Toasts stack beside the dock, at the top.
+        int tw = Math.min(220, Math.max(160, cw - w - 12));
+        int tx = right ? x - tw - 6 : x + w + 6;
+        int y = 6;
+        for (ClientContext.Toast t : toasts) {
+            int h = toastHeight(t, tw);
+            drawToast(new Rect(tx, y, tw, h), t, now);
+            y += h + 4;
         }
     }
 
@@ -92,7 +129,8 @@ public final class Hud {
             TEXT,
             SECTION,
             POSITION,
-            BARS
+            BARS,
+            GAP
         }
     }
 
@@ -162,6 +200,170 @@ public final class Hud {
             addOpportunities(out, t);
         }
         return out;
+    }
+
+    /** The dock's rows, sections in priority order, cut to {@code budget} pixels high. */
+    List<Row> dockRows(long now, int budget, int width) {
+        Theme t = ui.t;
+        List<List<Row>> sections = new ArrayList<>();
+        List<Row> head = new ArrayList<>();
+        Api.Orders o = ctx.client.orders;
+        if (ctx.client.status != BackendClient.Status.ONLINE || o == null) {
+            String st = switch (ctx.client.status) {
+                case NO_TOKEN -> "set /skybz token";
+                case UNAUTHORIZED -> "token refused";
+                case OFFLINE -> "backend offline";
+                default -> "connecting...";
+            };
+            head.add(new Row(Row.Kind.HEADER, "SkyBz", st, t.accent, ctx.client.status == BackendClient.Status.CONNECTING ? t.textDim : t.negative, 0, 0, 0,
+                    0));
+            sections.add(head);
+        } else {
+            Api.Manager m = o.manager();
+            Api.Control ctl = m.control();
+            Api.Paper p = o.paper();
+            head.add(new Row(Row.Kind.HEADER, "SkyBz", "", t.accent, 0, 0, 0, 0, 0));
+            double gain = p.equity() - p.startedWith();
+            head.add(section("ACCOUNT"));
+            head.add(kv("Equity " + Format.coins(p.equity()) + (ctl.dryRun() ? " (paper)" : ""), Format.signed(gain), t.text, t.signed(gain)));
+            Api.Window day = window("day");
+            Api.Window hour = window("hour");
+            head.add(kv(day == null ? "Today -" : "Today " + Format.signed(day.profit()), day == null ? "" : day.flips() + " sold · " + Math.round(
+                    day.flips() == 0 ? 0 : 100.0 * day.wins() / day.flips()) + "% won", day == null ? t.textDim : t.signed(day.profit()), t.textDim));
+            if (hour != null) {
+                head.add(kv("Last hour " + Format.signed(hour.profit()), Format.coins(hour.volume()) + " traded", t.signed(hour.profit()), t.textFaint));
+            }
+            head.add(kv("Purse " + Format.coins(p.purse()), Format.coins(m.committed()) + " in play", t.textDim, t.textDim));
+            head.add(kv("Slots " + m.slotsUsed() + "/" + m.slots(), "bought today " + Format.coins(m.placedToday()), t.textDim, t.textFaint));
+            double used = ctx.dailyUsed(now);
+            double limit = ctx.config.dailyLimitCoins;
+            head.add(kv("Daily limit", Format.coins(used) + " / " + Format.coins(limit), t.textDim, used > limit * 0.9 ? t.warning : t.textFaint));
+            head.add(new Row(Row.Kind.BARS, "", "", 0, 0, Math.min(1, used / limit), -1, used > limit * 0.9 ? t.warning : t.accent, 0));
+            addWarnings(head, t, ctl, now);
+            sections.add(head);
+
+            List<Row> pos = new ArrayList<>();
+            List<Api.OpenFlip> open = m.open();
+            pos.add(section("POSITIONS (" + open.size() + ")"));
+            if (open.isEmpty()) {
+                pos.add(text(ctl.running() ? "Waiting for a flip that passes your rules." : "None. Start to trade.", t.textFaint));
+            }
+            int max = Math.max(1, ctx.config.hudRows == 0 ? open.size() : ctx.config.hudRows);
+            for (Api.OpenFlip f : open.subList(0, Math.min(max, open.size()))) {
+                addPosition(pos, t, f, 2, now);
+                Api.Order b = f.buy();
+                if (b != null && b.live() && "buying".equals(f.state())) {
+                    long ahead = Standing.itemsAhead(BazaarMenu.Side.BUY, b.price(), b.amount() - b.filled(), ctx.client.book.get(f.productId()));
+                    Book.Product bp = ctx.client.book.get(f.productId());
+                    if (ahead >= 0 && bp != null) {
+                        pos.add(text("  " + Format.coins(ahead) + " ahead · fills in ~" + hours(Standing.hoursFor(ahead + b.amount() - b.filled(),
+                                bp.sellsPerHour())), t.textFaint));
+                    }
+                }
+                pos.add(new Row(Row.Kind.GAP, "", "", 0, 0, 0, 0, 0, 0));
+            }
+            if (open.size() > max) {
+                pos.add(text("+" + (open.size() - max) + " more on the Positions page", t.textFaint));
+            }
+            sections.add(pos);
+        }
+        List<Row> exec = new ArrayList<>();
+        addExecutor(exec, t, 2);
+        sections.add(exec);
+        List<Row> inv = new ArrayList<>();
+        addInventory(inv, t);
+        sections.add(inv);
+        List<Row> watched = new ArrayList<>();
+        addWatched(watched, t, 1);
+        sections.add(watched);
+        List<Row> wl = new ArrayList<>();
+        addWatchlist(wl, t);
+        sections.add(wl);
+        List<Row> opps = new ArrayList<>();
+        if (ctx.config.hudShowOpportunities) {
+            addOpportunities(opps, t);
+        }
+        sections.add(opps);
+        List<Row> act = new ArrayList<>();
+        addActivity(act, t, now);
+        sections.add(act);
+
+        // Keep whole sections from the top while they fit; the last one that fits partly is cut row by row.
+        List<Row> out = new ArrayList<>();
+        int used = 0;
+        for (List<Row> sec : sections) {
+            for (Row r : sec) {
+                int h = dockHeight(r);
+                if (used + h > budget) {
+                    return out;
+                }
+                out.add(r);
+                used += h;
+            }
+        }
+        return out;
+    }
+
+    private static String hours(double h) {
+        if (!Double.isFinite(h)) {
+            return "never";
+        }
+        return h < 1 ? Math.max(1, Math.round(h * 60)) + " min" : String.format(Locale.ROOT, "%.1f h", h);
+    }
+
+    private void addInventory(List<Row> out, Theme t) {
+        var x = ctx.executor;
+        if (!ctx.config.hudShowInventory || x == null) {
+            return;
+        }
+        out.add(section("INVENTORY"));
+        int free = x.freeSlots;
+        out.add(kv(free < 0 ? "Free slots ?" : "Free slots " + free + "/36", x.stash == 0 ? "stash empty" : x.stash < 0 ? "items in stash"
+                : x.stash + " in stash", free >= 0 && free < 6 ? t.warning : t.textDim, x.stash == 0 ? t.textFaint : t.warning));
+        if (free >= 0) {
+            out.add(new Row(Row.Kind.BARS, "", "", 0, 0, (36 - free) / 36.0, -1, free < 6 ? t.warning : t.accent, 0));
+        }
+        Api.Orders o = ctx.client.orders;
+        if (o != null) {
+            int held = 0;
+            for (Api.OpenFlip f : o.manager().open()) {
+                held += f.held();
+            }
+            if (held > 0) {
+                out.add(text(held + " claimed items waiting to be listed", t.textDim));
+            }
+        }
+    }
+
+    private void addWatchlist(List<Row> out, Theme t) {
+        if (!ctx.config.hudShowWatchlist || ctx.config.bookmarks.isEmpty()) {
+            return;
+        }
+        out.add(section("WATCHLIST"));
+        for (String id : ctx.config.bookmarks) {
+            Book.Product p = ctx.client.book.get(id);
+            String name = p != null ? p.displayName() : Format.product(id);
+            String prices = p == null || p.bestBid() == null || p.bestAsk() == null ? "-" : Format.price(p.bestBid()) + " / " + Format.price(p.bestAsk());
+            out.add(kv(name, prices, t.text, t.textDim));
+        }
+    }
+
+    private void addActivity(List<Row> out, Theme t, long now) {
+        List<Api.Notice> list = ctx.client.notices;
+        if (!ctx.config.hudShowActivity || list == null || list.isEmpty()) {
+            return;
+        }
+        out.add(section("ACTIVITY"));
+        for (int i = list.size() - 1; i >= Math.max(0, list.size() - 12); i--) {
+            Api.Notice n = list.get(i);
+            int color = switch (n.kind() == null ? "" : n.kind()) {
+                case "sold" -> n.coins() != null && n.coins() < 0 ? t.negative : t.positive;
+                case "stopLoss", "error" -> t.negative;
+                case "rejected" -> t.warning;
+                default -> t.textDim;
+            };
+            out.add(kv(n.message() == null ? n.kind() : n.message(), Format.ago(n.at(), now).replace(" ago", ""), color, t.textFaint));
+        }
     }
 
     private Api.Window window(String key) {
@@ -282,15 +484,27 @@ public final class Hud {
 
     static int rowHeight(Row r) {
         return switch (r.kind()) {
-            case HEADER -> 13;
-            case SECTION -> 12;
-            case BARS -> 5;
-            default -> 10;
+            case HEADER -> 15;
+            case SECTION -> 15;
+            case BARS -> 6;
+            case GAP -> 3;
+            default -> 11;
+        };
+    }
+
+    /** The dock spaces rows a little wider. */
+    static int dockHeight(Row r) {
+        return switch (r.kind()) {
+            case HEADER -> 16;
+            case SECTION -> 18;
+            case BARS -> 7;
+            case GAP -> 4;
+            default -> 12;
         };
     }
 
     int height(List<Row> rows) {
-        int h = 7;
+        int h = 2 * PAD_Y;
         for (Row r : rows) {
             h += rowHeight(r);
         }
@@ -300,9 +514,15 @@ public final class Hud {
     private void draw(Rect r, List<Row> rows) {
         Theme t = ui.t;
         ui.panel(r, t.overlay, t.border);
-        int x = r.x() + 5;
-        int right = r.right() - 5;
-        int y = r.y() + 4;
+        drawRows(r, rows, 0);
+    }
+
+    /** Draws rows inside r; {@code dock} is 0 for a corner panel, else the dock's spacing. */
+    private void drawRows(Rect r, List<Row> rows, int dock) {
+        Theme t = ui.t;
+        int x = r.x() + PAD_X;
+        int right = r.right() - PAD_X;
+        int y = r.y() + PAD_Y;
         for (Row row : rows) {
             switch (row.kind()) {
                 case HEADER -> {
@@ -314,9 +534,11 @@ public final class Hud {
                     }
                 }
                 case SECTION -> {
-                    ui.hline(r.x() + 3, r.right() - 3, y + 1, t.border);
-                    ui.text(row.left(), x, y + 3, row.leftColor());
+                    int top = dock != 0 ? y + 4 : y + 2;
+                    ui.hline(r.x() + 4, r.right() - 4, top, t.border);
+                    ui.text(row.left(), x, top + 3, dock != 0 ? t.accent : row.leftColor());
                 }
+                case GAP -> {}
                 case KV, POSITION -> {
                     int rw = ui.width(row.right());
                     ui.text(ui.fit(row.left(), right - x - rw - 5), x, y, row.leftColor());
@@ -324,12 +546,16 @@ public final class Hud {
                 }
                 case TEXT -> ui.text(ui.fit(row.left(), right - x), x, y, row.leftColor());
                 case BARS -> {
-                    int half = (right - x - 4) / 2;
-                    ui.meter(new Rect(x, y, half, 2), row.a(), row.barA());
-                    ui.meter(new Rect(x + half + 4, y, half, 2), row.b(), row.barB());
+                    if (row.b() < 0) {
+                        ui.meter(new Rect(x, y + 1, right - x, 2), row.a(), row.barA());
+                    } else {
+                        int half = (right - x - 6) / 2;
+                        ui.meter(new Rect(x, y + 1, half, 2), row.a(), row.barA());
+                        ui.meter(new Rect(x + half + 6, y + 1, half, 2), row.b(), row.barB());
+                    }
                 }
             }
-            y += rowHeight(row);
+            y += dock != 0 ? dockHeight(row) : rowHeight(row);
         }
     }
 
@@ -366,11 +592,11 @@ public final class Hud {
         // Fade out over the last half second.
         float a = Math.max(0f, Math.min(1f, (toast.until() - now) / 500f));
         ui.panel(r, Theme.alpha(t.overlay, a), Theme.alpha(color, a));
-        ui.text(ui.fit(toast.title(), r.w() - 10), r.x() + 5, r.y() + 4, Theme.alpha(color, a));
-        int y = r.y() + 14;
-        List<String> body = ui.wrap(toast.body() == null ? "" : toast.body(), r.w() - 10);
+        ui.text(ui.fit(toast.title(), r.w() - 2 * PAD_X), r.x() + PAD_X, r.y() + PAD_Y, Theme.alpha(color, a));
+        int y = r.y() + PAD_Y + 12;
+        List<String> body = ui.wrap(toast.body() == null ? "" : toast.body(), r.w() - 2 * PAD_X);
         for (String line : body.subList(0, Math.min(3, body.size()))) {
-            ui.text(line, r.x() + 5, y, Theme.alpha(t.text, a));
+            ui.text(line, r.x() + PAD_X, y, Theme.alpha(t.text, a));
             y += 10;
         }
     }

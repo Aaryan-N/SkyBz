@@ -174,6 +174,22 @@ final class McGamePort implements GamePort {
     }
 
     @Override
+    public int freeSlots() {
+        if (mc.player == null) {
+            return -1;
+        }
+        Inventory inv = mc.player.getInventory();
+        int free = 0;
+        // The 36 main slots (hotbar and the three rows); armour and the off hand don't take Bazaar claims.
+        for (int i = 0; i < Math.min(36, inv.getContainerSize()); i++) {
+            if (inv.getItem(i).isEmpty()) {
+                free++;
+            }
+        }
+        return free;
+    }
+
+    @Override
     public int inventoryCount(String productId, String name) {
         if (mc.player == null) {
             return 0;

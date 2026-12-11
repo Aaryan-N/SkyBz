@@ -93,6 +93,41 @@ public final class BazaarOverlay {
         orders.clear();
     }
 
+    private final dev.skybz.client.bazaar.ClickGuard guard = new dev.skybz.client.bazaar.ClickGuard();
+
+    /**
+     * The player is about to click a slot of the menu. Returns false to block it: an instant trade that needs more
+     * clicks (the protection), or a Ctrl+Shift+click that opened the item's price history instead.
+     */
+    public boolean allowClick(int index, String name, List<String> lore, String itemId, boolean ctrlShift, long now) {
+        if (kind == BazaarMenu.Kind.NONE) {
+            return true;
+        }
+        if (ctrlShift) {
+            Book.Product p = itemId != null ? book().get(itemId) : null;
+            if (p == null) {
+                p = book().byName(name);
+            }
+            if (p == null && kind == BazaarMenu.Kind.PRODUCT) {
+                p = product();
+            }
+            if (p != null) {
+                ctx.openUrl.accept(dev.skybz.client.bazaar.Links.url(ctx.config.linkSite, p.id()));
+                return false;
+            }
+        }
+        if (ctx.config.protectInstant) {
+            Integer more = guard.click(index, BazaarMenu.clean(name), lore, ctx.config.protectClicks, ctx.config.protectMinCoins, now);
+            if (more != null) {
+                ctx.notify("Instant trade protected", "Click " + more + " more time" + (more == 1 ? "" : "s") + " to " + BazaarMenu.clean(name).toLowerCase(
+                        Locale.ROOT) + ".", ClientContext.Tone.WARN, now);
+                return false;
+            }
+        }
+        onSlotClicked(index);
+        return true;
+    }
+
     /** The player clicked a slot of the menu: in Manage Orders, remembers the order for Order options. */
     public void onSlotClicked(int index) {
         if (kind == BazaarMenu.Kind.ORDERS) {
@@ -254,6 +289,14 @@ public final class BazaarOverlay {
             if (o.side() == BazaarMenu.Side.SELL && p != null && p.bestBid() != null) {
                 out.add("§7Instant-sell value now: §f" + Format.price(p.bestBid() * (1 - tax() / 100)) + "§7/item after tax");
             }
+            long left = o.amount() - o.filled();
+            if (left > 0 && p != null && st.state() != Standing.State.FILLED) {
+                long ahead = Standing.itemsAhead(o.side(), o.price(), left, p);
+                if (ahead >= 0) {
+                    double perHour = o.side() == BazaarMenu.Side.BUY ? p.sellsPerHour() : p.buysPerHour();
+                    out.add("§7Queue: §f~" + Format.coins(ahead) + "§7 items ahead, the rest fills in §f~" + hours(Standing.hoursFor(ahead + left, perHour)));
+                }
+            }
             return out;
         }
         if (kind == BazaarMenu.Kind.CATEGORY || kind == BazaarMenu.Kind.PRODUCT) {
@@ -349,6 +392,12 @@ public final class BazaarOverlay {
 
     private void footer(Theme t, long now) {
         gap();
+        double used = ctx.dailyUsed(now);
+        if (used > 0) {
+            kv("Daily limit used", Format.coins(used) + " / " + Format.coins(ctx.config.dailyLimitCoins), used > ctx.config.dailyLimitCoins * 0.9 ? t.warning
+                    : t.textFaint);
+        }
+        text("Ctrl+Shift+click an item: price history on " + ctx.config.linkSite, t.textFaint);
         Api.Orders o = ctx.client.orders;
         String mode = o == null ? "offline" : o.manager().control().label() + (o.manager().control().dryRun() ? " · paper" : " · LIVE");
         var x = ctx.executor;
@@ -386,6 +435,17 @@ public final class BazaarOverlay {
         if (q != null) {
             heading("FLIP AT THE TOP OF THE BOOK");
             quoteLines(t, q);
+        }
+        if (p.bestBid() != null && p.bestAsk() != null) {
+            // SkyHanni's "best sell method": sell instantly to the best buy order, or list a sell offer under the best one.
+            heading("BEST WAY TO SELL");
+            double insta = p.bestBid() * (1 - tax() / 100);
+            double offer = Standing.round(p.bestAsk() - Standing.TICK) * (1 - tax() / 100);
+            kv("Sell instantly", Format.price(insta) + "/item", t.textDim);
+            kv("Sell offer", Format.price(offer) + "/item, ~" + hours(Standing.hoursFor(p.ask1() == null ? 0 : p.ask1().amount(), p.buysPerHour())) + " wait",
+                    t.textDim);
+            double diff = offer - insta;
+            kv("Offer earns more by", Format.price(diff) + "/item, " + Format.coins(diff * 64) + "/stack", diff > 0 ? t.positive : t.warning);
         }
         Api.Candidate c = score(p);
         heading("SKYBZ");

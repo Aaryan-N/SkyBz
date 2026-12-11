@@ -13,7 +13,7 @@ import java.util.function.Consumer;
 public final class Hotkeys {
     public enum Action {
         TOGGLE_HUD("Show or hide the HUD"),
-        CYCLE_HUD("HUD layout: compact, normal, detailed"),
+        CYCLE_HUD("HUD layout: compact, normal, detailed, dock"),
         EXEC_ASSIST("Executor: Assist on/off"),
         EXEC_AUTO("Executor: Auto (press twice)"),
         EXEC_STOP("Executor: off now"),
@@ -21,7 +21,8 @@ public final class Hotkeys {
         TRADING_STOP("Trading: stop"),
         KILL("Kill switch (press twice)"),
         OPEN_ORDERS("Open Manage Orders"),
-        OPEN_BAZAAR("Open the Bazaar");
+        OPEN_BAZAAR("Open the Bazaar"),
+        PICKUP_STASH("Pick up the stash (closes the menu)");
 
         public final String description;
 
@@ -72,9 +73,9 @@ public final class Hotkeys {
             }
             case CYCLE_HUD -> {
                 ctx.config.hudEnabled = true;
-                ctx.config.hudLayout = (ctx.config.hudLayout + 1) % 3;
+                ctx.config.hudLayout = (ctx.config.hudLayout + 1) % 4;
                 ctx.save();
-                return "HUD: " + new String[] {"compact", "normal", "detailed"}[ctx.config.hudLayout];
+                return "HUD: " + new String[] {"compact", "normal", "detailed", "dock"}[ctx.config.hudLayout];
             }
             case EXEC_ASSIST -> {
                 if (x == null) {
@@ -141,6 +142,10 @@ public final class Hotkeys {
             }
             case OPEN_BAZAAR -> {
                 sendCommand.accept("bz");
+                return null;
+            }
+            case PICKUP_STASH -> {
+                sendCommand.accept("pickupstash");
                 return null;
             }
         }
