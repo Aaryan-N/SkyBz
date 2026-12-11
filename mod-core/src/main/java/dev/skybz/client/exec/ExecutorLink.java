@@ -74,7 +74,8 @@ public final class ExecutorLink {
                         e.busy() || !e.idle,
                         e.activity(),
                         e.freeSlots < 0 ? null : e.freeSlots,
-                        e.stash);
+                        e.stash,
+                        e.session());
                 status = client.call("POST", "/api/v1/executor/heartbeat", GSON.toJson(hb), Exec.Status.class);
             }
             for (Exec.Result r; (r = executor.results.peek()) != null; ) {

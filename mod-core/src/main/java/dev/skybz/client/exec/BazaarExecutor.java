@@ -66,6 +66,11 @@ public final class BazaarExecutor {
      */
     public final ConcurrentLinkedQueue<Exec.Observation> observations = new ConcurrentLinkedQueue<>();
     private final String session = Long.toHexString(System.nanoTime() ^ Double.doubleToLongBits(Math.random()));
+
+    /** This game launch's id: new every time the game starts (the backend restarts its equity count from it). */
+    public String session() {
+        return session;
+    }
     private volatile long observed;
     /** Until when a message still belongs to the command that just ended (Hypixel can be a moment late). */
     private long jobEchoUntil;
@@ -550,7 +555,11 @@ public final class BazaarExecutor {
 
         private void place(boolean buy, double price, long fixedAmount) {
             // A reprice works out what is left only after cancelling, so the amount is read when the step runs.
-            Supplier<Long> amount = () -> fixedAmount >= 0 ? fixedAmount : orZero(c.amount()) - Math.max(0, filled);
+            Supplier<Long> asked = () -> fixedAmount >= 0 ? fixedAmount : orZero(c.amount()) - Math.max(0, filled);
+            // A sell offer lists every one of the item in the inventory: when fewer are there than asked (the rest
+            // went to the stash), it lists those and reports the smaller amount; the backend holds the rest back.
+            long[] listing = {-1};
+            Supplier<Long> amount = () -> listing[0] >= 0 ? listing[0] : asked.get();
             openProduct();
             if (buy) {
                 button(BazaarText.CREATE_BUY_ORDER);
@@ -561,9 +570,15 @@ public final class BazaarExecutor {
             } else {
                 steps.add((j, m, now) -> {
                     int have = port.inventoryCount(c.productId(), name);
-                    if (have != amount.get()) {
-                        throw new Fail("a sell offer lists all " + have + " in your inventory, but the order is for " + amount.get(), false);
+                    long want = asked.get();
+                    if (have <= 0) {
+                        throw new Fail("none in your inventory" + (stash > 0 ? " (the stash holds " + stash + " items)" : ""), false);
                     }
+                    if (have > want) {
+                        throw new Fail("a sell offer lists all " + have + " in your inventory, but the order is for " + want
+                                + " (move the extra out of the inventory)", false);
+                    }
+                    listing[0] = have;
                     return true;
                 });
                 button(BazaarText.CREATE_SELL_OFFER);
@@ -975,7 +990,10 @@ public final class BazaarExecutor {
                     }
                     out.add(new Exec.SyncOrder(on[0].equals("BUY") ? "buy" : "sell", on[1], p, a, f == null ? 0 : f[0]));
                 }
-                j.sync = new Exec.Sync(out, port.purse());
+                java.util.Map<String, Long> items = port.inventoryItems();
+                List<Exec.ItemCount> inv = items == null ? null
+                        : items.entrySet().stream().map(e -> new Exec.ItemCount(e.getKey(), e.getValue())).toList();
+                j.sync = new Exec.Sync(out, port.purse(), inv);
                 return true;
             });
         }
@@ -1088,7 +1106,7 @@ public final class BazaarExecutor {
                 placed = null;
             }
             finish(result(outcome, why));
-            say.accept((unsure ? "Stopped, check Manage Orders: " : "Could not ") + c.kind() + " " + name + ": " + why);
+            say.accept((unsure ? "Not sure it worked, reading Manage Orders to settle it: " : "Could not ") + c.kind() + " " + name + ": " + why);
             message = why;
         }
     }

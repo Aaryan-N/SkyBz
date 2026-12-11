@@ -70,7 +70,7 @@ h1 { font-size: 20px; margin: 0 0 6px; display: flex; gap: 8px; align-items: cen
 .banner .state { font-size: 16px; display: flex; align-items: center; gap: 8px; }
 .dot { width: 10px; height: 10px; border-radius: 2px; display: inline-block; background: var(--text-3); }
 .dot.running { background: var(--good); }
-.dot.paused { background: var(--warn); }
+.dot.paused, .dot.liquidating { background: var(--warn); }
 .dot.killed { background: var(--bad); }
 .exec-line { flex-basis: 100%; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border-top: 1px solid var(--line, #2a3038); padding-top: 10px; font-size: 13px; }
 .exec-line.fault { color: var(--bad); }

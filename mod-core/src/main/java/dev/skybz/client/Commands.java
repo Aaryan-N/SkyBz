@@ -15,7 +15,7 @@ public final class Commands {
     public static final List<String> HELP = List.of(
             "/skybz - open the SkyBz window (or press Right Control)",
             "/skybz status - mode, equity, profit and open flips",
-            "/skybz start | pause | stop - control the order manager",
+            "/skybz start | pause | stop | liquidate - control the order manager (liquidate sells everything, then stops)",
             "/skybz kill confirm [reason] - cancel every order and block trading",
             "/skybz resetkill - lift the kill switch (stays stopped)",
             "/skybz token <token> - the backend's ADMIN_TOKEN",
@@ -42,7 +42,7 @@ public final class Commands {
             case "status" -> {
                 return status(System.currentTimeMillis());
             }
-            case "start", "pause", "stop" -> {
+            case "start", "pause", "stop", "liquidate" -> {
                 return send(sub.toLowerCase(Locale.ROOT), null);
             }
             case "resetkill" -> {

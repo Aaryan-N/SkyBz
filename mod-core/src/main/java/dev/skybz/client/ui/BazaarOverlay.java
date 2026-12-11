@@ -825,7 +825,7 @@ public final class BazaarOverlay {
 
     private void draw(List<Line> list, Rect r) {
         Theme t = ui.t;
-        ui.panel(r, t.overlay, t.border);
+        ui.panel(r, Theme.opacity(t.overlay, ctx.config.windowOpacity), t.border);
         int x = r.x() + 6;
         int right = r.right() - 6;
         int y = r.y() + 5;

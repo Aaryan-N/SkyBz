@@ -125,8 +125,10 @@ impl Orders {
             n
         );
         let mut live = LiveExchange::new(live_state);
-        if !manager.control.dry_run && !manager.pending_orders().is_empty() {
-            live.fault("the backend restarted while a command was with the executor; check Manage Orders in game, then resume".into());
+        if !manager.control.dry_run {
+            // Restarted mid-command: nothing stops. Orders being placed are looked for in Manage Orders at the first
+            // read; the rest stop waiting and the read shows where they stand.
+            settle_pending(&mut manager, &mut live);
         }
         Arc::new(Orders {
             inner: Mutex::new(Engine { manager, paper, live, other_risk: other, last_equity_at: 0, logged_seq: 0, waiting_logged: false }),
@@ -149,9 +151,28 @@ impl Orders {
     }
 
     async fn step(&self, e: &mut Engine) {
+        let mode = e.manager.control.mode;
+        self.step_inner(e).await;
+        // The manager stops by itself when a liquidation is done: keep that across restarts.
+        if e.manager.control.mode != mode {
+            let c = e.manager.control.clone();
+            self.save_control(&c, &Actor { name: "SkyBz".into(), source: "engine".into() }).await;
+        }
+    }
+
+    async fn step_inner(&self, e: &mut Engine) {
         let snap = self.market.snapshot();
         if snap.products.is_empty() {
             return;
+        }
+        // The scanner sizes each opportunity by its per-item budget: keep it at the per-product limit, so a bigger
+        // limit means bigger orders (the manager trims to what is left of it).
+        let budget = e.manager.risk.per_item_cap;
+        let mut sc = self.market.config();
+        if (sc.per_item_budget - budget).abs() > 0.5 {
+            sc.per_item_budget = budget;
+            self.market.set_config(sc);
+            self.market.rescore(now_ms());
         }
         let opps = self.market.flips();
         let now = now_ms();
@@ -196,6 +217,8 @@ impl Orders {
         if e.live.queued() == 0 {
             let purse = e.live.purse().unwrap_or(0.0);
             e.manager.free_slots = e.live.heartbeat.as_ref().and_then(|(h, _)| h.free_slots);
+            // What Manage Orders really holds (a read at most three minutes old): the floor for slots in use.
+            e.manager.game_orders = e.live.game_orders.filter(|(_, at)| now - at < 180_000).map(|(n, _)| n);
             let actions = e.manager.tick(now, snap, opps, purse);
             for a in &actions {
                 let Some(f) = e.manager.flip(action_flip_id(a)).cloned() else { continue };
@@ -289,6 +312,7 @@ impl Orders {
         let result = match req.action.as_str() {
             "start" => e.manager.set_mode(RunMode::Running),
             "pause" => e.manager.set_mode(RunMode::Paused),
+            "liquidate" => e.manager.set_mode(RunMode::Liquidating),
             "stop" => e.manager.set_mode(RunMode::Stopped),
             "kill" => {
                 let reason = req.reason.clone().filter(|r| !r.trim().is_empty()).unwrap_or_else(|| format!("kill switch by {}", actor.name));
@@ -309,28 +333,24 @@ impl Orders {
             },
             "resumeExecutor" => {
                 if e.live.state.fault.is_some() {
+                    // Whatever was in flight is settled from Manage Orders at the next read.
                     e.live.resume();
-                    // Whatever was in flight was dropped: orders on the book wait for the next sync; an order that
-                    // was being placed is taken as not placed (check Manage Orders for a stray one).
-                    for (fid, oid, placing) in e.manager.pending_orders() {
-                        if placing {
-                            e.manager.on_event(
-                                super::model::Event::Rejected {
-                                    flip_id: fid,
-                                    order_id: oid,
-                                    reason: "not confirmed before the executor stopped".into(),
-                                },
-                                now,
-                            );
-                        } else {
-                            e.manager.release(&fid, &oid);
-                        }
-                    }
                     Ok(())
                 } else {
                     Err("the executor has no fault to clear".into())
                 }
             }
+            "clearOpen" => match e.manager.clear_open(now) {
+                Ok(products) => {
+                    // Their queued commands go too; a fault stays until Resume.
+                    e.live.clear();
+                    let msg = format!("{} open flip(s) cleared by {} (handled in game): {}", products.len(), actor.name, products.join(", "));
+                    e.manager.notify(now, "control", None, None, msg);
+                    self.save(&mut e, now, &self.market.snapshot()).await;
+                    Ok(())
+                }
+                Err(err) => Err(err),
+            },
             other => Err(format!("unknown action '{}'", other)),
         };
         let new = e.manager.control.clone();
@@ -490,6 +510,35 @@ impl Orders {
             let msg = if is { "In-game executor connected" } else { "In-game executor disconnected" };
             e.manager.notify(now, "control", None, None, msg.into());
         }
+        // A new game launch (or the first heartbeat since the backend started): catch up with the game. Whatever
+        // was in flight is settled from Manage Orders, which is read at once along with the inventory.
+        let session = e.live.heartbeat.as_ref().and_then(|(h, _)| h.session.clone());
+        if session.is_some() && session != e.live.seen_session {
+            let first = e.live.seen_session.is_none();
+            e.live.seen_session = session.clone();
+            if !e.manager.control.dry_run {
+                e.live.new_session();
+                let msg = if first {
+                    "Executor connected: reading Manage Orders and the inventory to catch up"
+                } else {
+                    "Game relaunched: reading Manage Orders and the inventory to catch up"
+                };
+                e.manager.notify(now, "info", None, None, msg.into());
+            }
+        }
+        // A new game launch starts the live equity count again: gain is 0 at the purse (plus coins in orders and
+        // items held) it reads first. Waits for the purse, which comes from the sidebar.
+        let session = e.live.heartbeat.as_ref().and_then(|(h, _)| h.session.clone());
+        if !e.manager.control.dry_run && session.is_some() && session != e.live.state.session && e.live.purse().is_some() {
+            let snap = self.market.snapshot();
+            let inv = inventory_value(e.manager.open_flips(), &snap, e.manager.flipper);
+            let (_, purse, locked) = account(&e);
+            e.live.state.started_with = purse + locked + inv;
+            e.live.state.session = session;
+            e.live.dirty = true;
+            let msg = format!("New game session: equity counted from {:.0} coins", e.live.state.started_with);
+            e.manager.notify(now, "info", None, None, msg);
+        }
         let c = &e.manager.control;
         json!({
             "live": !c.dry_run,
@@ -509,6 +558,10 @@ impl Orders {
         let now = now_ms();
         let had_fault = e.live.state.fault.is_some();
         let c = e.live.next(now);
+        for (kind, msg) in std::mem::take(&mut e.live.notes) {
+            tracing::warn!(target: "EXECUTOR", "{}", msg);
+            e.manager.notify(now, kind, None, None, msg);
+        }
         if !had_fault {
             if let Some(why) = e.live.state.fault.clone() {
                 tracing::error!(target: "EXECUTOR", "{}", why);
@@ -600,6 +653,19 @@ impl Orders {
 
 /// Which account is in use and its purse and coins in buy orders: the paper account, or the real purse with the coins
 /// held by our live buy orders (Hypixel takes them from the purse when the order is placed).
+/// After a restart: orders that were being placed are checked against Manage Orders at the first read; other
+/// waits are dropped (that read shows where those orders stand).
+fn settle_pending(manager: &mut Manager, live: &mut LiveExchange) {
+    for (fid, oid, placing) in manager.pending_orders() {
+        if placing {
+            live.check(&fid, &oid, super::live::Check::Place);
+        } else {
+            manager.release(&fid, &oid);
+        }
+    }
+    live.want_sync();
+}
+
 fn account(e: &Engine) -> (bool, f64, f64) {
     if e.manager.control.dry_run {
         return (true, e.paper.purse, e.paper.locked());

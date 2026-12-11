@@ -36,6 +36,8 @@ const CLOSED_KEPT: usize = 200;
 const CLAIM_RETRY_MS: i64 = 60_000;
 /// Items per inventory slot assumed when working out whether a claim fits (most Bazaar products stack to 64).
 pub const STACK: i64 = 64;
+/// How long to wait before listing again when the items are in the stash rather than the inventory.
+pub const STASH_WAIT_MS: i64 = 60_000;
 /// After a refused sell offer or instant sell: wait this long before the next try, then give up.
 const SELL_RETRY_MS: [i64; 2] = [60_000, 300_000];
 
@@ -137,6 +139,9 @@ pub struct Manager {
     notice_seq: u64,
     /// Live: empty slots in the player's inventory as the executor last saw them (None: unknown or paper).
     pub free_slots: Option<i64>,
+    /// Live: orders Manage Orders showed at the last (recent) read, orders SkyBz does not know of included. Slots
+    /// in use are never counted below it, so it never tries a 22nd order of 21 ("You reached your maximum").
+    pub game_orders: Option<usize>,
 }
 
 impl Manager {
@@ -155,6 +160,7 @@ impl Manager {
             notices: VecDeque::new(),
             notice_seq: 0,
             free_slots: None,
+            game_orders: None,
         }
     }
 
@@ -219,9 +225,10 @@ impl Manager {
             .map(|f| {
                 let listing =
                     (f.state == FlipState::Selling && f.held > 0 && !f.sell_stuck()) || (f.buy.state == OrderState::Filled && f.buy.pending);
-                f.live_orders().max(usize::from(listing))
+                f.slot_orders().max(usize::from(listing))
             })
-            .sum()
+            .sum::<usize>()
+            .max(self.game_orders.unwrap_or(0))
     }
 
     pub fn committed(&self) -> f64 {
@@ -276,8 +283,8 @@ impl Manager {
         if mode != RunMode::Stopped && self.control.killed {
             return Err("the kill switch is on: reset it first".into());
         }
-        // Start tries again whatever gave up listing (the player has had a chance to fix it).
-        if mode == RunMode::Running {
+        // Start (or Liquidate) tries again whatever gave up listing (the player has had a chance to fix it).
+        if mode == RunMode::Running || mode == RunMode::Liquidating {
             for f in self.flips.values_mut() {
                 if f.sell_stuck() {
                     f.sell_refusals = 0;
@@ -301,6 +308,28 @@ impl Manager {
         self.control.killed = false;
         self.control.kill_reason = None;
         self.control.killed_at = None;
+    }
+
+    /// Closes every open flip without touching the game, for when the operator has cancelled, claimed and sold
+    /// everything by hand. Only while stopped. Nothing is counted as sold (the coins were made in game, not seen
+    /// here), no cooldowns are set and no per-flip notices are sent. Returns the products cleared.
+    pub fn clear_open(&mut self, now: i64) -> Result<Vec<String>, String> {
+        if self.control.mode != RunMode::Stopped {
+            return Err("stop SkyBz before clearing the open flips".into());
+        }
+        let ids: Vec<String> = self.flips.keys().cloned().collect();
+        let mut products = Vec::new();
+        for id in ids {
+            let Some(mut f) = self.flips.remove(&id) else { continue };
+            finish(&mut f, "cleared by operator (handled in game)", now);
+            products.push(f.product_id.clone());
+            self.dirty.insert(f.id.clone());
+            self.closed.push_back(f);
+        }
+        while self.closed.len() > CLOSED_KEPT {
+            self.closed.pop_front();
+        }
+        Ok(products)
     }
 
     /// Stops buying on one flip; anything already bought is still sold.
@@ -335,6 +364,16 @@ impl Manager {
         if self.control.mode == RunMode::Stopped {
             return out;
         }
+        if self.control.mode == RunMode::Liquidating {
+            // Buy nothing more: what is left of each buy order is cancelled, what it bought is sold.
+            for f in self.flips.values_mut() {
+                if f.state == FlipState::Buying && !f.stop_buying {
+                    f.stop_buying = true;
+                    self.dirty.insert(f.id.clone());
+                }
+            }
+        }
+        self.merge_held(now);
         let by_id: HashMap<&str, &Opportunity> = opps.iter().map(|o| (o.product_id.as_str(), o)).collect();
         let ours = self.our_orders();
         let ids: Vec<String> = self.flips.keys().cloned().collect();
@@ -370,7 +409,61 @@ impl Manager {
         if self.control.mode == RunMode::Running {
             self.open_new(now, opps, purse, &mut out);
         }
+        if self.control.mode == RunMode::Liquidating && self.flips.is_empty() {
+            self.control.mode = RunMode::Stopped;
+            self.notify(now, "control", None, None, "Liquidation finished: everything is sold and collected, Manage Orders is empty. Stopped".into());
+        }
         out
+    }
+
+    /// A sell offer lists every one of an item in the inventory, so two live flips of one product holding items
+    /// block each other ("lists all 88, but the order is for 25"). Their held items are moved to the oldest flip
+    /// (with their cost), which lists them together; a flip left with nothing to do is closed.
+    fn merge_held(&mut self, now: i64) {
+        let mut by_product: HashMap<String, Vec<String>> = HashMap::new();
+        for f in self.flips.values() {
+            let busy = f.insta_pending || std::iter::once(&f.buy).chain(f.sells.iter()).any(|o| o.pending);
+            if !f.paper && f.held > 0 && !f.stop_loss {
+                by_product.entry(f.product_id.clone()).or_default().push(if busy { String::new() } else { f.id.clone() });
+            }
+        }
+        for (_, ids) in by_product {
+            if ids.len() < 2 || ids.iter().any(|i| i.is_empty()) {
+                continue;
+            }
+            let mut ids = ids;
+            ids.sort_by_key(|i| self.flips[i].opened_at);
+            let (into, rest) = ids.split_first().expect("two or more");
+            for from in rest {
+                let (h, cost) = {
+                    let f = self.flips.get_mut(from).expect("open flip");
+                    let (h, avg) = (f.held, f.avg_cost());
+                    f.held = 0;
+                    f.bought_items -= h;
+                    f.bought_coins -= h as f64 * avg;
+                    f.updated_at = now;
+                    (h, h as f64 * avg)
+                };
+                let t = self.flips.get_mut(into).expect("open flip");
+                t.held += h;
+                t.bought_items += h;
+                t.bought_coins += cost;
+                t.sell_refusals = 0;
+                t.sell_wait_until = 0;
+                t.updated_at = now;
+                let msg = format!("{}: {} held items moved to one batch so they can be listed together", t.product_id, h);
+                self.dirty.insert(into.clone());
+                self.dirty.insert(from.clone());
+                let f = &self.flips[from];
+                let settled = !f.insta_pending && !f.buy.live() && f.buy.unclaimed() == 0 && f.sells.iter().all(|s| !s.live() && s.unclaimed() == 0);
+                let snapshot = f.clone();
+                self.notify(now, "info", Some(&snapshot), None, msg);
+                if settled {
+                    finish(self.flips.get_mut(from).expect("open flip"), &format!("items merged into {}", into), now);
+                    self.close(from, now);
+                }
+            }
+        }
     }
 
     /// Every live order of ours per product, as (side, price, items left), so we never outbid or undercut ourselves.
@@ -487,6 +580,7 @@ impl Manager {
                 sell_refusals: 0,
                 sell_wait_until: 0,
                 room_wait: false,
+                list_cap: 0,
             };
             let msg = format!("Buying {} {} at {:.1} (expect {:.0} profit)", qty, o.product_id, price, f.expected_profit);
             self.notify(now, "opened", Some(&f), Some(cost), msg);
@@ -537,7 +631,23 @@ impl Manager {
                     }
                 }
                 notice = Some(("rejected", None, format!("Exchange refused an action on {}: {}", f.product_id, reason)));
-                if refused_listing {
+                let partial = inventory_short(&reason);
+                let slots_full = reason.contains("Bazaar orders") && reason.contains("maximum");
+                if refused_listing && slots_full {
+                    // Every slot in Manage Orders is taken: list once one frees up (not a refusal of the items).
+                    f.sell_wait_until = now + STASH_WAIT_MS;
+                    notice = None;
+                } else if refused_listing && partial.is_some() {
+                    // Only part of the items are in the inventory (the rest went to the stash): list those now.
+                    f.list_cap = partial.unwrap_or(0);
+                    f.sell_wait_until = now;
+                    notice = None;
+                } else if refused_listing && (reason.contains("none in your inventory") || reason.contains("lists all 0 in your inventory")) {
+                    // The items are in the stash (or on their way): wait for the stash pickup, quietly, and without
+                    // counting it as a refusal.
+                    f.sell_wait_until = now + STASH_WAIT_MS;
+                    notice = None;
+                } else if refused_listing {
                     if let Some(gave_up) = sell_refused(f, now, &reason) {
                         notice = Some(("error", None, gave_up));
                     }
@@ -622,6 +732,51 @@ impl Manager {
                 f.sold_items += amount;
                 f.sold_coins += coins;
                 f.insta_pending = false;
+            }
+            Event::Released { order_id, .. } => {
+                if order_id.is_empty() {
+                    f.insta_pending = false;
+                } else if let Some(o) = f.order_mut(&order_id) {
+                    o.pending = false;
+                }
+            }
+            Event::Adopted { order_id, price, amount, .. } => {
+                let amount = amount.min(f.held).max(0);
+                if amount > 0 {
+                    let mut o = Order::new(order_id, Side::Sell, price, amount, now);
+                    o.state = OrderState::Open;
+                    f.held -= amount;
+                    f.sells.push(o);
+                }
+            }
+            Event::Shrunk { order_id, by, .. } => {
+                // A sell offer listed fewer than asked (the rest is not in the inventory yet): those go back to held.
+                if let Some(o) = f.order_mut(&order_id) {
+                    let by = by.min(o.remaining()).max(0);
+                    o.amount -= by;
+                    if o.side == Side::Sell {
+                        f.held += by;
+                    }
+                }
+            }
+            Event::HeldGone { amount, .. } => {
+                let amount = amount.min(f.held).max(0);
+                f.held -= amount;
+                let settled = f.held == 0
+                    && !f.insta_pending
+                    && !f.buy.live()
+                    && f.buy.unclaimed() == 0
+                    && f.sells.iter().all(|s| !s.live() && s.unclaimed() == 0);
+                if settled && f.state != FlipState::Done {
+                    finish(f, "handled in game", now);
+                    notice = Some((
+                        "info",
+                        None,
+                        format!("{}: {} items no longer in the inventory; flip closed as handled in game", f.product_id, amount),
+                    ));
+                } else if amount > 0 {
+                    notice = Some(("info", None, format!("{}: {} items no longer in the inventory (sold or moved by hand)", f.product_id, amount)));
+                }
             }
             Event::InstaSellFailed { reason, .. } => {
                 f.insta_pending = false;
@@ -723,7 +878,7 @@ pub fn manage(
                 claim(&fid, &pid, s, out);
                 return true;
             }
-            if tend_sells(f, p, opp, ours, r, tax, now, out) {
+            if tend_sells(f, p, opp, ours, r, tax, free_slots, now, out) {
                 return true;
             }
         }
@@ -843,7 +998,7 @@ pub fn manage(
             return false; // nobody is buying right now; try again next update
         }
     } else {
-        if tend_sells(f, p, opp, ours, r, tax, now, out) {
+        if tend_sells(f, p, opp, ours, r, tax, free_slots, now, out) {
             return true;
         }
         if !live.is_empty() {
@@ -872,12 +1027,16 @@ fn tend_sells(
     ours: &[(Side, f64, i64)],
     r: &RiskConfig,
     tax: BazaarFlipper,
+    free_slots: Option<i64>,
     now: i64,
     out: &mut Vec<Action>,
 ) -> bool {
     let (fid, pid) = (f.id.clone(), f.product_id.clone());
     let interval = (r.reprice_interval_seconds * 1000.0) as i64;
     let may_reprice = |o: &Order| now - o.priced_at >= interval && (r.max_reprices == 0 || o.reprices < r.max_reprices);
+    // Re-pricing a sell offer cancels it first, which puts its unsold items back in the inventory: with no room for
+    // them they go to the stash, and the new offer (which lists what is in the inventory) cannot be placed.
+    let fits = |o: &Order| free_slots.is_none_or(|free| slots_for(o.remaining()) <= free);
     let cost = f.avg_cost();
     let floor_even = break_even(cost, tax);
     let floor_stop = stop_price(cost, r.stop_loss_pct, tax);
@@ -889,7 +1048,7 @@ fn tend_sells(
             let age_h = (now - s.placed_at) as f64 / HOUR_MS;
             let floor = if age_h > r.max_sell_hours { floor_stop } else { floor_even };
             let target = m.max(floor);
-            if target < s.price - TICK / 2.0 && may_reprice(s) {
+            if target < s.price - TICK / 2.0 && may_reprice(s) && fits(s) {
                 out.push(Action::Reprice { flip_id: fid, order_id: s.id.clone(), product_id: pid, side: Side::Sell, price: target });
                 s.pending = true;
                 return true;
@@ -899,7 +1058,11 @@ fn tend_sells(
     // Items in the inventory: list them (a second offer may sit beside the first while it sells).
     if f.held > 0 && live.len() < 2 && now >= f.sell_wait_until {
         let price = market.unwrap_or(floor_even).max(floor_even);
-        let amount = f.held.min((MAX_SELL_OFFER_COINS / price).floor() as i64);
+        let mut amount = f.held.min((MAX_SELL_OFFER_COINS / price).floor() as i64);
+        if f.list_cap > 0 {
+            amount = amount.min(f.list_cap);
+            f.list_cap = 0;
+        }
         if amount < 1 {
             return false;
         }
@@ -915,6 +1078,15 @@ fn tend_sells(
 /// Test helpers shared with the live exchange's tests.
 /// A sell offer or instant sell was refused: wait before the next try, and after the third in a row stop trying
 /// until the player presses Start. Returns the message when it gives up.
+/// "a sell offer lists all 1408 in your inventory, but the order is for 2454": Some(1408) when fewer than asked
+/// (but some) are in the inventory.
+fn inventory_short(reason: &str) -> Option<i64> {
+    let rest = reason.split("lists all ").nth(1)?;
+    let have: i64 = rest.split(' ').next()?.replace(',', "").parse().ok()?;
+    let want: i64 = rest.split("order is for ").nth(1)?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+    (have > 0 && have < want).then_some(have)
+}
+
 fn sell_refused(f: &mut Flip, now: i64, reason: &str) -> Option<String> {
     f.sell_refusals += 1;
     match SELL_RETRY_MS.get(f.sell_refusals as usize - 1) {
@@ -1432,6 +1604,207 @@ mod tests {
         let a = m.tick(31_000, &outbid, &[opp(101.1, 119.9)], 1e9);
         assert!(matches!(a[0], Action::Reprice { side: Side::Buy, .. }), "{:?}", a);
         assert!(!only_flip(&m).room_wait);
+    }
+
+    #[test]
+    fn clearing_closes_every_open_flip_only_while_stopped() {
+        let mut m = live_running();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        assert_eq!(m.open_flips().count(), 1);
+        assert!(m.clear_open(1).is_err());
+        m.set_mode(RunMode::Stopped).unwrap();
+        let cleared = m.clear_open(2).unwrap();
+        assert_eq!(cleared.len(), 1);
+        assert_eq!(m.open_flips().count(), 0);
+        let done = m.recent_closed().next().unwrap();
+        assert_eq!(done.state, FlipState::Done);
+        assert!(done.close_reason.as_deref().unwrap().starts_with("cleared"));
+    }
+
+    #[test]
+    fn a_sell_offer_is_not_repriced_while_its_items_would_not_fit_back() {
+        let mut m = live_running();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: f.buy.amount }, 10);
+        let a = m.tick(20, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 20);
+        assert_eq!(only_flip(&m).state, FlipState::Selling, "{:?}", a);
+        // Undercut, with a full inventory: the offer stays.
+        m.free_slots = Some(0);
+        let a = m.tick(200_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
+        assert!(!a.iter().any(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })), "{:?}", a);
+        // Room again: re-priced.
+        m.free_slots = Some(30);
+        let a = m.tick(260_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
+        assert!(a.iter().any(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })), "{:?}", a);
+    }
+
+    #[test]
+    fn a_listing_refused_for_too_few_in_the_inventory_lists_what_is_there() {
+        assert_eq!(inventory_short("a sell offer lists all 1408 in your inventory, but the order is for 2454"), Some(1408));
+        assert_eq!(inventory_short("a sell offer lists all 0 in your inventory, but the order is for 25"), None);
+        assert_eq!(
+            inventory_short("a sell offer lists all 30 in your inventory, but the order is for 25 (move the extra out of the inventory)"),
+            None
+        );
+        let mut m = live_running();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 10 }, 10);
+        m.on_event(Event::Cancelled { flip_id: f.id.clone(), order_id: f.buy.id.clone() }, 10);
+        m.on_event(Event::Claimed { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 10 }, 10);
+        let a = m.tick(20, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        let Some(Action::Place { order_id, .. }) = a.iter().find(|x| matches!(x, Action::Place { side: Side::Sell, .. })) else { panic!("{:?}", a) };
+        m.on_event(
+            Event::Rejected {
+                flip_id: f.id.clone(),
+                order_id: order_id.clone(),
+                reason: "a sell offer lists all 6 in your inventory, but the order is for 10".into(),
+            },
+            30,
+        );
+        let a = m.tick(40, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        assert!(a.iter().any(|x| matches!(x, Action::Place { side: Side::Sell, amount: 6, .. })), "{:?}", a);
+        assert_eq!((only_flip(&m).held, only_flip(&m).sell_refusals), (4, 0));
+    }
+
+    #[test]
+    fn two_batches_of_one_product_holding_items_are_merged_to_list_together() {
+        let mut m = live_running();
+        m.risk.max_per_product = 2;
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let first = only_flip(&m);
+        // A second batch of the same product, opened later.
+        let mut second = first.clone();
+        second.id = "F-second".into();
+        second.opened_at = 5;
+        for (f, n) in [(first.clone(), 25), (second, 63)] {
+            let mut f = f;
+            f.buy.state = OrderState::Cancelled;
+            f.buy.filled = n;
+            f.buy.claimed = n;
+            f.bought_items = n;
+            f.bought_coins = n as f64 * 100.0;
+            f.held = n;
+            f.sell_wait_until = i64::MAX;
+            m.flips.insert(f.id.clone(), f);
+        }
+        let a = m.tick(10, &snap(100.0, 120.0), &[], 1e9);
+        let open: Vec<_> = m.open_flips().collect();
+        assert_eq!(open.len(), 1, "{:?}", open);
+        assert_eq!((open[0].id.as_str(), open[0].bought_items), (first.id.as_str(), 88));
+        // ...and listed together, as one offer for all 88.
+        assert!(a.iter().any(|x| matches!(x, Action::Place { side: Side::Sell, amount: 88, .. })), "{:?}", a);
+    }
+
+    #[test]
+    fn liquidating_cancels_buying_sells_what_was_bought_and_stops_when_empty() {
+        let mut m = live_running();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 10 }, 10);
+        m.set_mode(RunMode::Liquidating).unwrap();
+        // Nothing new opens, and what is left of the buy order is cancelled.
+        let a = m.tick(20, &snap(100.0, 120.0), &[opp(100.1, 119.9), tests_support::opp("OTHER", 100.1, 119.9)], 1e9);
+        assert!(a.iter().all(|x| !matches!(x, Action::Place { side: Side::Buy, .. })), "{:?}", a);
+        assert!(a.iter().any(|x| matches!(x, Action::Cancel { side: Side::Buy, .. })), "{:?}", a);
+        m.on_event(Event::Cancelled { flip_id: f.id.clone(), order_id: f.buy.id.clone() }, 30);
+        m.on_event(Event::Claimed { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 10 }, 30);
+        // The 10 bought are listed above break-even, not dumped.
+        let a = m.tick(40, &snap(100.0, 120.0), &[], 1e9);
+        let Some(Action::Place { order_id, price, .. }) = a.iter().find(|x| matches!(x, Action::Place { side: Side::Sell, .. })).cloned() else {
+            panic!("{:?}", a)
+        };
+        assert!(price > 100.0, "{}", price);
+        m.on_event(Event::Placed { flip_id: f.id.clone(), order_id: order_id.clone() }, 50);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: order_id.clone(), amount: 10 }, 60);
+        m.on_event(Event::Claimed { flip_id: f.id.clone(), order_id, amount: 10 }, 70);
+        m.tick(80, &snap(100.0, 120.0), &[], 1e9);
+        assert_eq!(m.open_flips().count(), 0);
+        assert_eq!(m.control.mode, RunMode::Stopped);
+    }
+
+    #[test]
+    fn slots_count_uncollected_orders_and_never_fall_below_manage_orders() {
+        let mut m = live_running();
+        m.risk.max_open_orders = 2;
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        assert_eq!(m.slots_used(), 1);
+        // Manage Orders shows two (one SkyBz does not know of): no new flip, though SkyBz counts one.
+        m.game_orders = Some(2);
+        assert_eq!(m.slots_used(), 2);
+        let a = m.tick(10, &snap(100.0, 120.0), &[tests_support::opp("OTHER", 100.1, 119.9)], 1e9);
+        assert!(a.iter().all(|x| !matches!(x, Action::Place { side: Side::Buy, .. })), "{:?}", a);
+        // A listing refused for want of a slot waits quietly, without counting as a refusal.
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 10 }, 20);
+        m.on_event(Event::Cancelled { flip_id: f.id.clone(), order_id: f.buy.id.clone() }, 20);
+        m.on_event(Event::Claimed { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 10 }, 20);
+        m.game_orders = None;
+        let a = m.tick(30, &snap(100.0, 120.0), &[], 1e9);
+        let Some(Action::Place { order_id, .. }) = a.iter().find(|x| matches!(x, Action::Place { side: Side::Sell, .. })).cloned() else {
+            panic!("{:?}", a)
+        };
+        m.on_event(
+            Event::Rejected {
+                flip_id: f.id.clone(),
+                order_id,
+                reason: "Hypixel said: [Bazaar] You reached your maximum of 21 Bazaar orders!".into(),
+            },
+            40,
+        );
+        let g = only_flip(&m);
+        assert_eq!((g.held, g.sell_refusals), (10, 0));
+        assert!(g.sell_wait_until > 40);
+    }
+
+    #[test]
+    fn listing_waits_quietly_while_the_items_are_in_the_stash() {
+        let mut m = live_running();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 10 }, 10);
+        m.on_event(Event::Cancelled { flip_id: f.id.clone(), order_id: f.buy.id.clone() }, 10);
+        m.on_event(Event::Claimed { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 10 }, 10);
+        let a = m.tick(20, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        let Some(Action::Place { order_id, .. }) = a.iter().find(|x| matches!(x, Action::Place { side: Side::Sell, .. })) else { panic!("{:?}", a) };
+        m.on_event(
+            Event::Rejected {
+                flip_id: f.id.clone(),
+                order_id: order_id.clone(),
+                reason: "none in your inventory (the stash holds 300 items)".into(),
+            },
+            30,
+        );
+        let g = only_flip(&m);
+        assert_eq!((g.held, g.sell_refusals), (10, 0));
+        assert!(m.tick(40, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9).iter().all(|x| !matches!(x, Action::Place { side: Side::Sell, .. })));
+    }
+
+    #[test]
+    fn a_flip_whose_held_items_are_gone_is_closed_as_handled_in_game() {
+        let mut m = live_running();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 30 }, 10);
+        m.on_event(Event::Cancelled { flip_id: f.id.clone(), order_id: f.buy.id.clone() }, 20);
+        m.on_event(Event::Claimed { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 30 }, 20);
+        assert_eq!(only_flip(&m).held, 30);
+        m.on_event(Event::HeldGone { flip_id: f.id.clone(), amount: 10 }, 30);
+        assert_eq!(only_flip(&m).held, 20);
+        m.on_event(Event::HeldGone { flip_id: f.id.clone(), amount: 20 }, 40);
+        let g = m.flip(&f.id).unwrap();
+        assert_eq!(g.state, FlipState::Done);
+        assert_eq!(g.close_reason.as_deref(), Some("handled in game"));
     }
 
     #[test]

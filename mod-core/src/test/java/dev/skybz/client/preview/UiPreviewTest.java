@@ -189,5 +189,23 @@ class UiPreviewTest {
                 save(c, "hud-corner-" + corner);
             }
         }
+        // Both sides, standing in for the SkyBlock scoreboard; and below the game's own when not replacing it.
+        ctx.config.hudCorner = 0;
+        ctx.sidebar = new ClientContext.Sidebar("SKYBLOCK", java.util.List.of("12/10/26 m11H", " ", "Late Spring 13th", "6:00pm", "\u23e3 Your Island",
+                " ", "Purse: 648,967,262", "Bits: 126,678", " ", "www.hypixel.net"));
+        assertThat(hud.replacesScoreboard()).isTrue();
+        Java2DCanvas both = new Java2DCanvas(W, H, 2);
+        hud.render(both, now);
+        save(both, "hud-both-sides");
+        ctx.config.hudReplaceScoreboard = false;
+        ctx.config.hudOpacity = 40;
+        Java2DCanvas below = new Java2DCanvas(W, H, 2);
+        hud.render(below, now);
+        save(below, "hud-below-scoreboard");
+        // A menu open: nothing drawn, and the game's scoreboard comes back.
+        ctx.config.hudReplaceScoreboard = true;
+        Java2DCanvas menu = new Java2DCanvas(W, H, 2);
+        hud.render(menu, now, true);
+        assertThat(hud.replacesScoreboard()).isFalse();
     }
 }

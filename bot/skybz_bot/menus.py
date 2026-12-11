@@ -95,6 +95,7 @@ class Dashboard(Menu):
         self.live.emoji = "📝" if not c.get("dryRun") else "💰"
         self.reset.disabled = not c.get("killed")
         self.resume.disabled = not x.get("fault")
+        self.liquidate.disabled = bool(c.get("killed")) or c.get("mode") == "liquidating"
         self.add_item(PageSelect(bot, row=2))
         self.dry_run = bool(c.get("dryRun"))
 
@@ -148,6 +149,21 @@ class Dashboard(Menu):
             "Go live",
         )
 
+    @discord.ui.button(label="Liquidate", emoji="🧹", style=discord.ButtonStyle.secondary, row=1)
+    async def liquidate(self, interaction: discord.Interaction, _b):
+        async def go(i):
+            await run_control(self.bot, i, "liquidate")
+
+        await ask_confirm(
+            interaction,
+            "Liquidate? SkyBz **buys nothing more**: it cancels what is left of every buy order, sells everything it holds "
+            "(still at the best price above break-even) and collects it, then **stops by itself** once Manage Orders is empty. "
+            "Press Start at any time to go back to normal.",
+            go,
+            "Liquidate",
+            danger=False,
+        )
+
     @discord.ui.button(label="Reset kill switch", emoji="🔓", style=discord.ButtonStyle.secondary, row=1)
     async def reset(self, interaction: discord.Interaction, _b):
         async def go(i):
@@ -162,8 +178,8 @@ class Dashboard(Menu):
 
         await ask_confirm(
             interaction,
-            "The executor stopped because it could not tell what happened to an order. **Check Manage Orders in game first.** "
-            "An order it was placing counts as not placed. Resume?",
+            "The executor stopped because it could not tell what happened to an order. "
+            "Whatever was in flight is settled from Manage Orders when it resumes. Resume?",
             go,
             "Resume",
             danger=False,

@@ -124,6 +124,12 @@ public final class Theme {
         return v > 0 ? positive : v < 0 ? negative : textDim;
     }
 
+    /** The colour with its opacity set to {@code percent} of full (0 to 100), whatever it was. */
+    public static int opacity(int argb, int percent) {
+        int na = Math.max(0, Math.min(255, Math.round(255 * percent / 100f)));
+        return (na << 24) | (argb & 0x00FFFFFF);
+    }
+
     public static int alpha(int argb, float a) {
         int base = (argb >>> 24) & 0xFF;
         int na = Math.max(0, Math.min(255, Math.round(base * a)));

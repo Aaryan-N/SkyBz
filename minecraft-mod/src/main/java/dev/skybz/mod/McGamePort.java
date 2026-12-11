@@ -190,6 +190,25 @@ final class McGamePort implements GamePort {
     }
 
     @Override
+    public java.util.Map<String, Long> inventoryItems() {
+        if (mc.player == null) {
+            return null;
+        }
+        java.util.Map<String, Long> out = new java.util.LinkedHashMap<>();
+        Inventory inv = mc.player.getInventory();
+        for (int i = 0; i < Math.min(36, inv.getContainerSize()); i++) {
+            ItemStack stack = inv.getItem(i);
+            if (stack.isEmpty()) {
+                continue;
+            }
+            String id = attributes(custom(stack)).getStringOr("id", "");
+            String key = id.isEmpty() ? stack.getHoverName().getString() : id;
+            out.merge(key, (long) stack.getCount(), Long::sum);
+        }
+        return out;
+    }
+
+    @Override
     public int inventoryCount(String productId, String name) {
         if (mc.player == null) {
             return 0;

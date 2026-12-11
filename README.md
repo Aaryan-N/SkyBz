@@ -122,7 +122,10 @@ client is not playing. It shows PAPER/LIVE and mode, equity and gain, today with
 coins in play, slots, bought today, the daily limit (15B by default) as a bar, warnings (kill switch, executor fault,
 live with the executor off, no Cookie Buff, stale data); open positions with buy and sell bars, standing, items
 ahead and fill time; the executor; inventory and stash; your own orders; the watchlist; the best opportunities; and
-recent activity. Sections that do not fit are cut from the bottom with a "+N more" line. Toasts for sales,
+recent activity. With **Both sides** on (the default) the account and positions sit on one side and the rest on the
+other, which by default **replaces the scoreboard** with the same lines (or starts below it if you keep it). The
+HUD hides while any menu is open, so it never covers a Bazaar menu, and its background opacity is a setting (the
+window's and the Bazaar panels' have their own). Sections that do not fit are cut from the bottom with a "+N more" line. Toasts for sales,
 stop-losses, fills, outbids, alerts and errors stack beside it. The corner layouts (compact, normal, detailed) are
 still there.
 
@@ -227,12 +230,17 @@ Safety, in layers:
 - **The mod checks before every click**, with limits the backend cannot change: most coins per buy order (default
   5M), a purse reserve it never goes below (default 1M), and commands per hour (120). On the confirm screen it checks
   the price, amount, total and product against the command, and closes the menu if anything differs. A sell offer
-  needs exactly the order's amount of the item in your inventory (Hypixel lists all of it).
+  lists every one of the item in your inventory (Hypixel's rule): with fewer than ordered it lists those and the
+  backend holds the rest back; with more it refuses.
 - **It fails closed.** Every step has a deadline. An unexpected menu, a closed menu or a Hypixel refusal ends the
   command. When it cannot tell whether something happened (no "Setup!" message after the click, say), it answers
-  *unknown* and the backend **stops sending anything** until you check Manage Orders in game and press **Resume**
-  (window, dashboard or the Discord `/status` dashboard). The same happens when a command goes unanswered for 2 minutes, or when one of
-  SkyBz's orders goes missing from Manage Orders twice (cancelled by hand?).
+  *unknown* and the backend **settles it from Manage Orders** at the next read instead of stopping. The same goes
+  for a command unanswered for 2 minutes, a relaunched game or a restarted backend. Orders you cancelled or claimed
+  by hand, and items you sold or moved, are noticed at two reads in a row and closed as handled in game.
+- **Liquidate** (window, dashboard, Discord, `/skybz liquidate`): buys nothing more, sells everything at the best
+  price above break-even, collects it, and stops by itself once Manage Orders is empty.
+- **Bazaar Flipper:** set `BAZAAR_FLIPPER_LEVEL` (0 to 2) in `.env` for your account upgrade: it sets the tax rate
+  and the order slots (14, 21 or 28).
 - **Live has its own, smaller risk limits**, used instead of the paper ones while live. Defaults for a fresh
   install: 20M budget, 4M per product, 6 order slots, one new batch per market update, 2 batches per product,
   orders of at most 4,480 items, 4% minimum margin, risk at most 20%, 6% stop-loss, at least 60 items an hour, 250k

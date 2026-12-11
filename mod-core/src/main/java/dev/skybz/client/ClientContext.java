@@ -50,6 +50,11 @@ public final class ClientContext {
     /** Opens a web page in the browser; set by the game. */
     public volatile java.util.function.Consumer<String> openUrl = u -> {};
 
+    /** The scoreboard sidebar as the game shows it (title, lines top to bottom), set by the game each tick. */
+    public record Sidebar(String title, java.util.List<String> lines) {}
+
+    public volatile Sidebar sidebar;
+
     public ClientContext(Path configDir, Supplier<String> playerName) {
         this(configDir, playerName, null);
     }

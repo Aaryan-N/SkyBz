@@ -38,6 +38,7 @@ from .logic import SETTINGS, format_value, pretty  # noqa: E402
 MODE_LABEL = {
     "running": ("🟢", "Running", GREEN),
     "paused": ("⏸️", "Paused (selling only)", AMBER),
+    "liquidating": ("🧹", "Liquidating (selling everything, then stopping)", AMBER),
     "stopped": ("⏹️", "Stopped", SLATE),
 }
 

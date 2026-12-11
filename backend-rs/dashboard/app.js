@@ -256,7 +256,7 @@ function chrome() {
   const c = o.manager.control;
   const p = $("#mode-pill");
   if (c.killed) { p.textContent = "KILLED"; p.className = "pill bad"; }
-  else { p.textContent = c.mode.toUpperCase(); p.className = "pill " + (c.mode === "running" ? "ok" : c.mode === "paused" ? "warn" : ""); }
+  else { p.textContent = c.mode.toUpperCase(); p.className = "pill " + (c.mode === "running" ? "ok" : c.mode === "paused" || c.mode === "liquidating" ? "warn" : ""); }
   $("#nav-orders").textContent = o.manager.open.length || "";
   $("#nav-flips").textContent = S.market ? int(S.market.eligible) : "";
   const age = h.marketAgeMs;
@@ -303,6 +303,7 @@ const ACTIONS = {
   start: () => control("start"),
   pause: () => control("pause"),
   stop: () => control("stop"),
+  liquidate: () => control("liquidate"),
   async kill() {
     const r = await confirmBox({
       title: "Kill switch",
@@ -385,7 +386,7 @@ function executorLine(c) {
 
 function controlBanner(c) {
   const state = c.killed ? "killed" : c.mode;
-  const label = c.killed ? "KILL SWITCH ON" : { running: "Running", paused: "Paused: selling only, opening nothing new", stopped: "Stopped: not touching orders" }[c.mode];
+  const label = c.killed ? "KILL SWITCH ON" : { running: "Running", paused: "Paused: selling only, opening nothing new", liquidating: "Liquidating: buying nothing, selling everything above break-even, then stopping", stopped: "Stopped: not touching orders" }[c.mode];
   return html`
     <div class="card banner ${c.killed ? "killbox" : ""}">
       <span class="state"><span class="dot ${state}"></span>${label}</span>
@@ -396,6 +397,7 @@ function controlBanner(c) {
         : html`
           <button class="primary" data-action="start" ${c.mode === "running" ? raw("disabled") : ""}>Start</button>
           <button data-action="pause" ${c.mode === "paused" ? raw("disabled") : ""}>Pause</button>
+          <button data-action="liquidate" title="Buy nothing more, sell everything (still above break-even) and collect it, then stop" ${c.mode === "liquidating" ? raw("disabled") : ""}>Liquidate</button>
           <button data-action="stop" ${c.mode === "stopped" ? raw("disabled") : ""}>Stop</button>`}
       <button class="danger" data-action="kill" ${c.killed ? raw("disabled") : ""}>Kill switch</button>
       ${executorLine(c)}

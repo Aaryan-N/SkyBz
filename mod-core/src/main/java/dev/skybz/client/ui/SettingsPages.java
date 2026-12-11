@@ -315,8 +315,15 @@ final class SettingsPages {
         String layout = f.choice("hudLayout", "Layout", LAYOUTS.get(c.hudLayout), LAYOUTS, null);
         boolean dock = c.hudLayout == 3;
         String where;
+        boolean split = c.hudDockSplit;
+        boolean replace = c.hudReplaceScoreboard;
         if (dock) {
-            where = f.choice("hudSide", "Side", SIDES.get(c.hudCorner == 1 || c.hudCorner == 3 ? 1 : 0), SIDES, null);
+            split = f.toggle("hudSplit", "Both sides", c.hudDockSplit, "Account and positions on one side, everything else on the other");
+            if (c.hudDockSplit) {
+                replace = f.toggle("hudScoreboard", "Replace the scoreboard", c.hudReplaceScoreboard,
+                        "Show its lines at the top of the other side and hide the game's; off: that side starts below it");
+            }
+            where = f.choice("hudSide", c.hudDockSplit ? "Account side" : "Side", SIDES.get(c.hudCorner == 1 || c.hudCorner == 3 ? 1 : 0), SIDES, null);
             num(f, "nDockW", "Width", c.hudDockWidth, NumKind.INT, "% of screen", "18 to 45", v -> c.hudDockWidth = (int) v);
         } else {
             where = f.choice("hudCorner", "Corner", CORNERS.get(c.hudCorner), CORNERS, null);
@@ -324,6 +331,8 @@ final class SettingsPages {
             num(f, "nOffY", "Move down", c.hudOffsetY, NumKind.INT, "px", "Negative moves it up", v -> c.hudOffsetY = (int) v);
         }
         num(f, "nHudScale", "Scale", c.hudScale, NumKind.DEC, "x", "0.5 to 3", v -> c.hudScale = (float) v);
+        num(f, "nHudOpacity", "Background opacity", c.hudOpacity, NumKind.INT, "%", "0 shows the game through it, 100 is solid; text stays readable",
+                v -> c.hudOpacity = (int) v);
         num(f, "nRows", "Positions listed", c.hudRows, NumKind.INT, null, dock ? "The dock shows as many as fit, up to this (0 to 10)" : "0 hides them",
                 v -> c.hudRows = (int) v);
         boolean offline = f.toggle("hudOffline", "Show while offline", c.hudWhenOffline, "A status line when the backend can't be reached");
@@ -335,12 +344,18 @@ final class SettingsPages {
         boolean watch = f.toggle("hudWatch", "Watchlist", c.hudShowWatchlist, "Your bookmarked products' prices");
         boolean opps = f.toggle("hudOpps", "Best opportunities", c.hudShowOpportunities, null);
         boolean act = f.toggle("hudAct", "Recent activity", c.hudShowActivity, "Dock only");
+        if (dock && c.hudDockSplit) {
+            f.note("With both sides, the account and positions sit on the account side; the scoreboard, executor, inventory, your orders, "
+                    + "watchlist, opportunities and activity on the other.", ui.t.textDim);
+        }
 
         int newLayout = Math.max(0, LAYOUTS.indexOf(layout));
         int newCorner = dock ? (SIDES.indexOf(where) == 1 ? 1 : 0) : Math.max(0, CORNERS.indexOf(where));
         if (on != c.hudEnabled || newLayout != c.hudLayout || newCorner != c.hudCorner || offline != c.hudWhenOffline || exec != c.hudShowExecutor
                 || inv != c.hudShowInventory || watched != c.hudShowWatched || watch != c.hudShowWatchlist || opps != c.hudShowOpportunities
-                || act != c.hudShowActivity) {
+                || act != c.hudShowActivity || split != c.hudDockSplit || replace != c.hudReplaceScoreboard) {
+            c.hudDockSplit = split;
+            c.hudReplaceScoreboard = replace;
             c.hudEnabled = on;
             c.hudLayout = newLayout;
             c.hudCorner = newCorner;
@@ -459,6 +474,8 @@ final class SettingsPages {
         f.section("WINDOW", null);
         String scale = f.choice("uiScale", "Window scale", c.uiScale == 0 ? "Auto" : trim(c.uiScale), SCALES, "Auto follows the screen size");
         String theme = f.choice("theme", "Theme", Theme.palette(c.theme).name(), Theme.names(), null);
+        num(f, "nWinOpacity", "Background opacity", c.windowOpacity, NumKind.INT, "%", "This window and the Bazaar menu panels (20 to 100)",
+                v -> c.windowOpacity = (int) v);
 
         f.section("BAZAAR", null);
         String tax = f.choice("tax", "Your Bazaar tax", TAXES.get(taxIndex(c.taxPercent)), TAXES, "From the Bazaar Flipper account upgrade");

@@ -112,6 +112,7 @@ public final class BazaarText {
             "can't",
             "cannot",
             "too many orders",
+            "reached your maximum",
             "is not available");
 
     private static final java.util.regex.Pattern STASH_COUNT = java.util.regex.Pattern.compile(

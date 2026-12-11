@@ -42,6 +42,14 @@ public final class ClientConfig {
     public int hudLayout = 3;
     /** The dock's width in percent of the screen. */
     public int hudDockWidth = 28;
+    /** Dock on both sides: account and positions on one, everything else on the other. */
+    public boolean hudDockSplit = true;
+    /** With the split dock, show the scoreboard's lines in it and hide the game's own. */
+    public boolean hudReplaceScoreboard = true;
+    /** How solid the HUD's panels are, 0 (see-through) to 100 (solid). Text stays fully visible. */
+    public int hudOpacity = 80;
+    /** How solid the SkyBz window and the Bazaar menu panels are, 0 to 100. */
+    public int windowOpacity = 94;
     /** Dock sections. */
     public boolean hudShowInventory = true;
     public boolean hudShowActivity = true;
@@ -204,6 +212,8 @@ public final class ClientConfig {
         configVersion = VERSION;
         hudLayout = Math.max(0, Math.min(3, hudLayout));
         hudDockWidth = Math.max(18, Math.min(45, hudDockWidth));
+        hudOpacity = Math.max(0, Math.min(100, hudOpacity));
+        windowOpacity = Math.max(20, Math.min(100, windowOpacity));
         execStashMinFreeSlots = Math.max(1, Math.min(36, execStashMinFreeSlots));
         protectClicks = Math.max(2, Math.min(10, protectClicks));
         protectMinCoins = Double.isFinite(protectMinCoins) ? Math.max(0, protectMinCoins) : 1_000_000;

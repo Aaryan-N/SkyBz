@@ -174,7 +174,7 @@ public final class SkyBzUi {
         int w = Math.min(1000, c.width() - 16);
         int h = Math.min(600, c.height() - 16);
         Rect win = new Rect((c.width() - w) / 2, (c.height() - h) / 2, w, h);
-        ui.panel(win, t.surface, t.border);
+        ui.panel(win, Theme.opacity(t.surface, ctx.config.windowOpacity), t.border);
 
         // Header: name, connection and mode.
         Rect head = win.row(0, 22);
@@ -191,7 +191,7 @@ public final class SkyBzUi {
             right -= 4;
             String mode = ctl.label();
             right -= ui.badgeWidth(mode);
-            ui.badge(right, head.y() + 6, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) ? t.warning
+            ui.badge(right, head.y() + 6, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning
                     : t.textDim);
             right -= 4;
         }
@@ -352,11 +352,12 @@ public final class SkyBzUi {
         String state = ctl.killed() ? "KILL SWITCH ON" : switch (ctl.mode()) {
             case "running" -> "Running";
             case "paused" -> "Paused: selling only";
+            case "liquidating" -> "Liquidating: selling everything, then stopping";
             default -> "Stopped";
         };
         ui.dot(banner.x() + 7, banner.y() + 10, ctl.killed() ? t.negative : ctl.running() ? t.positive : t.warning);
         ui.text(ui.fit(state + (ctl.dryRun() ? " · paper" : " · LIVE") + (ctl.killed() && ctl.killReason() != null ? ": " + ctl.killReason() : ""),
-                banner.w() - 240), banner.x() + 16, banner.y() + 9, t.text);
+                banner.w() - 320), banner.x() + 16, banner.y() + 9, t.text);
         int bx = banner.right() - 4;
         bx -= 58;
         if (ui.button("kill", new Rect(bx, banner.y() + 4, 58, 18), "Kill", Ui.Style.DANGER) && !ctl.killed()) {
@@ -368,11 +369,14 @@ public final class SkyBzUi {
                 command("resetKill", null);
             }
         } else {
-            for (String[] b : new String[][] {{"stop", "Stop"}, {"pause", "Pause"}, {"start", "Start"}}) {
-                bx -= 50;
-                boolean current = b[0].equals(ctl.mode()) || b[0].equals("start") && ctl.running();
+            // Liquidate: buy nothing more, sell everything (above break-even) and collect it, then stop.
+            for (String[] b : new String[][] {{"stop", "Stop"}, {"liquidate", "Liquidate"}, {"pause", "Pause"}, {"start", "Start"}}) {
+                int w = b[0].equals("liquidate") ? 66 : 46;
+                bx -= w + 4;
+                boolean current = b[0].equals(ctl.mode()) || b[0].equals("start") && ctl.running()
+                        || b[0].equals("liquidate") && "liquidating".equals(ctl.mode());
                 Ui.Style style = b[0].equals("start") && !current ? Ui.Style.PRIMARY : Ui.Style.SECONDARY;
-                if (ui.button(b[0], new Rect(bx, banner.y() + 4, 46, 18), b[1], style) && !current) {
+                if (ui.button(b[0], new Rect(bx, banner.y() + 4, w, 18), b[1], style) && !current) {
                     command(b[0], null);
                 }
             }

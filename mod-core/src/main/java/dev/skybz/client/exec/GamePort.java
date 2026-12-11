@@ -73,6 +73,11 @@ public interface GamePort {
     /** Items of this product in the player's inventory, by SkyBlock id, or by name for items without one. */
     int inventoryCount(String productId, String name);
 
+    /** Every item in the 36 main inventory slots, counted by SkyBlock id (else name); null when not known. */
+    default java.util.Map<String, Long> inventoryItems() {
+        return null;
+    }
+
     String playerName();
 
     /** Empty slots among the inventory's 36 main slots; -1 when it cannot be read. */

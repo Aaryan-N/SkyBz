@@ -12,12 +12,14 @@ trading" section) and is switched on only by an explicit `dryRun: false`.
 | Action | Effect |
 |---|---|
 | `start` | Opens new flips and manages open ones. |
-| `pause` | Opens nothing new; keeps repricing and selling what is open (wind down). |
+| `pause` | Opens nothing new; keeps repricing and selling what is open (wind down). Open buy orders keep buying. |
+| `liquidate` | Empties Manage Orders: opens nothing new, cancels what is left of every buy order, sells everything bought (at the usual best price above break-even; past `maxSellHours` down to the stop-loss floor) and collects it all, then switches to `stop` by itself. `start` at any time goes back to normal. |
 | `stop` | Touches nothing. Open orders stay as they are. The manager starts in this mode unless `ORDERS_AUTOSTART=true`. |
 | `kill` | **Kill switch.** Cancels every live order, claims everything filled, then does nothing until `resetKill`. Saved in Postgres, so it is still on after a restart. |
 | `resetKill` | Turns the kill switch off. The manager stays stopped until `start`. |
 | `dryRun` | `false` goes live, `true` back to paper. Only while stopped with no open flips; live also needs the database and the executor connected (fresh heartbeat, in SkyBlock, Assist or Auto, purse read). Live never starts by itself. Each mode has its own risk limits (`risk` and `risk_live` settings). |
-| `resumeExecutor` | Clears an executor fault. The command that was in flight is dropped: an order being placed counts as not placed (Rejected); orders on the book wait for the next sync. |
+| `resumeExecutor` | Clears an executor fault. The command that was in flight is settled from Manage Orders at the next read. |
+| `clearOpen` | Closes every open flip without touching the game, for when everything was handled by hand. Only while stopped; nothing is counted as sold. |
 
 `POST /api/v1/control {"action": "...", "reason": "..."}`. Every call, refused ones included, goes to the audit log
 with the caller from the `X-Operator` and `X-Source` headers.
@@ -106,11 +108,28 @@ faulted, the engine decides nothing (prices move; nothing could be carried out).
   `Claimed`, `InstaSold` or `Rejected`. Claims made before a refusal still count.
 - **Reprices** are cancel + place in game (Hypixel has no edit). `bases[order]` = our order's amount minus the
   in-game order's, so "Filled: x/y" in game reads as `base + x` of ours.
-- **Sync** (Manage Orders) every 60 s while orders are live, and when the mod counts a new "was filled!" message:
-  orders are matched by side, name, price (±0.05) and amount; new fills become events; one of ours missing twice in
-  a row is a fault.
-- **Faults** (no answer in 120 s, an *unknown* answer, a missing order, a restart with a command in flight) stop all
-  commands until `resumeExecutor`.
+- **Sync** (Manage Orders and the inventory) every 60 s while orders are live, and when the mod counts a new "was
+  filled!" message: orders are matched by side, name, price (±0.05) and amount; new fills become events.
+- **Settle, don't stop.** When it is unclear what a command did (no answer in 120 s, an *unknown* answer, a Hypixel
+  refusal part-way through a re-bid, the game relaunched or the backend restarted with a command in flight), the
+  order is settled from the next Manage Orders read: an order being placed that is there was placed (a sell offer
+  there for fewer items was placed for that many; the rest goes back to held), one that is not was not; a re-bid at
+  the new price worked, at the old price did not, at neither was cancelled. Nothing waits for `resumeExecutor`.
+- **Handled by hand.** One of ours missing from Manage Orders at two reads in a row was cancelled or claimed by hand.
+  A claim of an order already gone counts as claimed. Held items missing from the inventory at two reads in a row
+  (not while the stash holds anything) were sold or moved by hand and are written off; a sell offer for them that
+  SkyBz did not know of is taken over first. A listing refused twice with none of the item in the inventory and an
+  empty stash is written off the same way.
+- **Listing.** A sell offer lists every one of the item in the inventory: with fewer than asked it lists those and
+  holds the rest; two batches of one product holding items are merged into the older one first. Refusals because
+  the items are in the stash, or because every order slot is taken ("You reached your maximum of 21 Bazaar orders"),
+  wait a minute without counting towards the three refusals that give up.
+- **Slots** in use count live orders and filled ones not yet collected, and never fall below the number of orders
+  Manage Orders showed at the last read (orders SkyBz does not know of included). A sell offer is not re-priced
+  unless its items would fit back in the inventory.
+- **Sizing.** The scanner sizes each opportunity to `perItemCap`, so the per-product limit is the order size.
+- **Game sessions.** Each game launch is a new session: the backend reads Manage Orders and the inventory to catch
+  up, and equity is counted from that point (purse + coins in orders + inventory value).
 - **Own orders.** Live orders are in the book the API shows, so for live flips the outbid and undercut checks use
   the best price that is not ours (`competing_best`): a level at our price that holds only our orders (any batch of
   that product) is skipped.
