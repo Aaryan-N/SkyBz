@@ -236,7 +236,9 @@ Safety, in layers:
   command. When it cannot tell whether something happened (no "Setup!" message after the click, say), it answers
   *unknown* and the backend **settles it from Manage Orders** at the next read instead of stopping. The same goes
   for a command unanswered for 2 minutes, a relaunched game or a restarted backend. Orders you cancelled or claimed
-  by hand, and items you sold or moved, are noticed at two reads in a row and closed as handled in game.
+  by hand, and items you sold or moved, are noticed at two reads in a row and closed as handled in game. Items sold
+  by hand while your stash holds anything are not noticed: close that one flip with
+  `POST /api/v1/flips/{id}/forget`, which leaves the others running.
 - **Liquidate** (window, dashboard, Discord, `/skybz liquidate`): buys nothing more, sells everything at the best
   price above break-even, collects it, and stops by itself once Manage Orders is empty.
 - **Bazaar Flipper:** set `BAZAAR_FLIPPER_LEVEL` (0 to 2) in `.env` for your account upgrade: it sets the tax rate

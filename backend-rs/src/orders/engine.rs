@@ -423,6 +423,23 @@ impl Orders {
         result
     }
 
+    /// Closes one flip the operator handled in game (cancelled, claimed or sold by hand).
+    pub async fn forget_flip(&self, id: &str, actor: &Actor) -> Result<(), String> {
+        let mut e = self.inner.lock().await;
+        let now = now_ms();
+        let result = e.manager.forget_flip(id, now);
+        if let Ok(product) = &result {
+            e.live.drop_flip(id);
+            let msg = format!("{} flip cleared by {} (handled in game)", product, actor.name);
+            e.manager.notify(now, "control", None, None, msg);
+            self.save(&mut e, now, &self.market.snapshot()).await;
+        }
+        drop(e);
+        let result = result.map(|_| ());
+        self.audit(actor, "flip.forget", Some(id.to_string()), None, None, &result).await;
+        result
+    }
+
     pub async fn summary(&self) -> Value {
         let e = self.inner.lock().await;
         let snap = self.market.snapshot();

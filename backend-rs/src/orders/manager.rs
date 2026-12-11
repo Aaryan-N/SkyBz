@@ -332,6 +332,20 @@ impl Manager {
         Ok(products)
     }
 
+    /// Closes one flip without touching the game, for when the operator has cancelled, claimed or sold it by hand.
+    /// Works in any mode; like `clear_open`, nothing is counted as sold. Returns the product.
+    pub fn forget_flip(&mut self, id: &str, now: i64) -> Result<String, String> {
+        let mut f = self.flips.remove(id).ok_or("no open flip with that id")?;
+        finish(&mut f, "cleared by operator (handled in game)", now);
+        let product = f.product_id.clone();
+        self.dirty.insert(f.id.clone());
+        self.closed.push_back(f);
+        while self.closed.len() > CLOSED_KEPT {
+            self.closed.pop_front();
+        }
+        Ok(product)
+    }
+
     /// Stops buying on one flip; anything already bought is still sold.
     pub fn cancel_flip(&mut self, id: &str) -> Result<(), String> {
         let f = self.flips.get_mut(id).ok_or("no open flip with that id")?;

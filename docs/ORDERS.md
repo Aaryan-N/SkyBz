@@ -116,10 +116,13 @@ faulted, the engine decides nothing (prices move; nothing could be carried out).
   there for fewer items was placed for that many; the rest goes back to held), one that is not was not; a re-bid at
   the new price worked, at the old price did not, at neither was cancelled. Nothing waits for `resumeExecutor`.
 - **Handled by hand.** One of ours missing from Manage Orders at two reads in a row was cancelled or claimed by hand.
-  A claim of an order already gone counts as claimed. Held items missing from the inventory at two reads in a row
+  A claim of an order already gone counts as claimed, and a re-bid or cancel of one already gone takes it off the
+  books. Held items missing from the inventory at two reads in a row
   (not while the stash holds anything) were sold or moved by hand and are written off; a sell offer for them that
   SkyBz did not know of is taken over first. A listing refused twice with none of the item in the inventory and an
   empty stash is written off the same way.
+  While the stash holds anything, items sold by hand are not noticed: close that flip with
+  `POST /api/v1/flips/{id}/forget` (or every flip with `clearOpen`).
 - **Listing.** A sell offer lists every one of the item in the inventory: with fewer than asked it lists those and
   holds the rest; two batches of one product holding items are merged into the older one first. Refusals because
   the items are in the stash, or because every order slot is taken ("You reached your maximum of 21 Bazaar orders"),
@@ -151,6 +154,7 @@ Executor API (admin token): `POST /api/v1/executor/heartbeat`, `GET /api/v1/exec
 | `GET /api/v1/orders/history?limit=` | closed flips, newest first |
 | `GET /api/v1/market/book` | compact top of the book for every product (two levels a side, flow per hour, names), for the mod's overlays |
 | `POST /api/v1/flips/{id}/cancel` | stop buying on one flip; what it bought is still sold |
+| `POST /api/v1/flips/{id}/forget` | close one flip handled in game (cancelled, claimed or sold by hand) without touching the game; any mode, nothing counted as sold, its queued commands dropped |
 | `POST /api/v1/control` | see Controls |
 | `GET`/`PUT /api/v1/config/risk` | risk settings |
 | `GET /api/v1/profit` | realized profit for the day, week, month and all time, daily totals, and 7 days of equity snapshots (every 5 min) |

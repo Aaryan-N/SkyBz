@@ -96,6 +96,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/orders", get(orders_summary))
         .route("/orders/history", get(orders_history))
         .route("/flips/{id}/cancel", post(cancel_flip))
+        .route("/flips/{id}/forget", post(forget_flip))
         .route("/control", post(control))
         .route("/config/risk", get(get_risk).put(put_risk))
         .route("/profit", get(profit))
@@ -291,6 +292,17 @@ async fn cancel_flip(State(s): State<Arc<AppState>>, headers: HeaderMap, Path(id
         Err(r) => return r,
     };
     match o.cancel_flip(&id, &actor(&headers)).await {
+        Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
+        Err(m) => refused(m),
+    }
+}
+
+async fn forget_flip(State(s): State<Arc<AppState>>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let o = match orders_of(&s) {
+        Ok(o) => o,
+        Err(r) => return r,
+    };
+    match o.forget_flip(&id, &actor(&headers)).await {
         Ok(()) => Json(serde_json::json!({"ok": true})).into_response(),
         Err(m) => refused(m),
     }

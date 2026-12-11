@@ -295,6 +295,13 @@ impl LiveExchange {
         self.dirty = true;
     }
 
+    /// Drops queued commands for one flip (it was closed by hand). One in flight is left to finish.
+    pub fn drop_flip(&mut self, flip_id: &str) {
+        self.queue.retain(|c| c.flip_id.as_deref() != Some(flip_id));
+        self.none_listed.remove(flip_id);
+        self.dirty = true;
+    }
+
     /// Forgets queued work (switching back to paper).
     pub fn clear(&mut self) {
         self.queue.clear();
@@ -544,6 +551,23 @@ impl LiveExchange {
                     self.none_listed.remove(&fid);
                     out.push(Event::HeldGone { flip_id: fid, amount: o.amount });
                 }
+            }
+            // A re-bid or cancel of an order the mod cannot find in Manage Orders: cancelled or claimed by hand. Taken
+            // off the books (else it is retried for ever); any items left are checked against the inventory next.
+            ("reprice" | "cancel", "rejected") if r.reason.as_deref().is_some_and(|x| x.contains("not in Manage Orders")) => {
+                out.push(Event::Cancelled { flip_id: fid.clone(), order_id: oid.clone() });
+                if o.side == Side::Buy && o.unclaimed() > 0 {
+                    out.push(Event::Claimed { flip_id: fid, order_id: oid, amount: o.unclaimed() });
+                }
+                self.sync_wanted = true;
+                notes.push((
+                    "warning",
+                    format!(
+                        "{} for {} is not in Manage Orders: taken as cancelled or claimed by hand",
+                        if o.side == Side::Buy { "Buy order" } else { "Sell offer" },
+                        c.name.as_deref().unwrap_or("the item")
+                    ),
+                ));
             }
             // Hypixel refused a re-bid or cancel part-way (e.g. no room to claim what it had bought): the order may
             // or may not still be there, so it is settled from Manage Orders rather than assumed unchanged.
@@ -1391,6 +1415,18 @@ mod tests {
         };
         let ev = x.translate(&cmd("reprice", &f, &f.buy.clone()), &r, Some(&f), &[], &mut Vec::new());
         assert!(ev.is_empty() && x.sync_wanted, "{:?}", ev);
+        // A re-price of a sell offer no longer in Manage Orders (cancelled or sold by hand): taken off the books.
+        let mut live = Order::new("F1-s4".into(), Side::Sell, 200.0, 50, 0);
+        live.state = OrderState::Open;
+        f.sells.push(live.clone());
+        x.sync_wanted = false;
+        let r = ExecResult {
+            outcome: "rejected".into(),
+            reason: Some("sell offer for Enchanted Diamond at 200 is not in Manage Orders".into()),
+            ..ok(1)
+        };
+        let ev = x.translate(&cmd("reprice", &f, &live), &r, Some(&f), &[], &mut Vec::new());
+        assert!(matches!(ev.as_slice(), [Event::Cancelled { .. }]) && x.sync_wanted, "{:?}", ev);
     }
 
     #[test]
