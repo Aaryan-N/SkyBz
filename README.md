@@ -122,7 +122,7 @@ fault, executor off while live, no Cookie Buff, a nearly full inventory, outbid 
 toasts under them. Everything else lives in the window. The other layouts below are still in Settings → HUD and on the
 cycle key.
 
-The default layout is the **dock**: a full-height panel on the right (or left) of the screen, since a flipping
+The **dock** layout is a full-height panel on the right (or left) of the screen, since a flipping
 client is not playing. It shows PAPER/LIVE and mode, equity and gain, today with win rate, the last hour, purse and
 coins in play, slots, bought today, the daily limit (15B by default) as a bar, warnings (kill switch, executor fault,
 live with the executor off, no Cookie Buff, stale data); open positions with buy and sell bars, standing, items
