@@ -116,6 +116,12 @@ in a sidebar, which scrolls on small screens; every page scrolls and keeps its p
 
 ### The HUD
 
+**Chips** (the default): one line of small status chips in a corner (live or paper and the state, today's profit,
+the daily limit, slots, the executor when it is on) plus a chip for each thing that needs you (kill switch, executor
+fault, executor off while live, no Cookie Buff, a nearly full inventory, outbid orders, stale market data), with the
+toasts under them. Everything else lives in the window. The other layouts below are still in Settings → HUD and on the
+cycle key.
+
 The default layout is the **dock**: a full-height panel on the right (or left) of the screen, since a flipping
 client is not playing. It shows PAPER/LIVE and mode, equity and gain, today with win rate, the last hour, purse and
 coins in play, slots, bought today, the daily limit (15B by default) as a bar, warnings (kill switch, executor fault,

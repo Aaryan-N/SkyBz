@@ -26,6 +26,12 @@ import java.util.Locale;
  *       the best opportunities and recent activity, trimmed from the bottom when the screen is short.
  * </ul>
  *
+ * <ul>
+ *   <li><b>Chips</b> (the default, SkyFlip's way): one line of small status chips in the corner (state, today, the
+ *       daily limit, slots, the executor when it is on) and a chip for each thing that needs you (kill switch, executor
+ *       fault, stale data, outbid orders, a full inventory). Everything else lives in the window.
+ * </ul>
+ *
  * Toasts for sales, fills, outbids, stop-losses, errors and kill switch changes stack beside it. Draws only.
  */
 public final class Hud {
@@ -81,6 +87,10 @@ public final class Hud {
             layoutDock(cw, ch, panel, toasts, now);
             return;
         }
+        if (ctx.config.hudLayout == 4) {
+            layoutChips(cw, ch, panel, toasts, now);
+            return;
+        }
         int corner = ctx.config.hudCorner;
         boolean right = corner == 1 || corner == 3;
         boolean bottom = corner >= 2;
@@ -101,6 +111,137 @@ public final class Hud {
             Rect r = new Rect(x, bottom ? y - h : y, w, h);
             drawToast(r, t, now);
             y = bottom ? r.y() - 4 : r.bottom() + 4;
+        }
+    }
+
+    /** A status chip: its text and colour. */
+    record Chip(String text, int color) {}
+
+    /** The chips in reading order: what SkyBz is doing, then today's numbers, then anything that needs you. */
+    List<Chip> chips(long now) {
+        Theme t = ui.t;
+        List<Chip> out = new ArrayList<>();
+        Api.Orders o = ctx.client.orders;
+        if (ctx.client.status != BackendClient.Status.ONLINE || o == null) {
+            out.add(new Chip(switch (ctx.client.status) {
+                case NO_TOKEN -> "Set /skybz token";
+                case UNAUTHORIZED -> "Token refused";
+                case OFFLINE -> "Backend offline";
+                default -> "Connecting";
+            }, ctx.client.status == BackendClient.Status.CONNECTING ? t.textDim : t.negative));
+            return out;
+        }
+        Api.Manager m = o.manager();
+        Api.Control ctl = m.control();
+        int stateColor = ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning
+                : t.textDim;
+        out.add(new Chip((ctl.dryRun() ? "Paper " : "Live ") + ctl.label().toLowerCase(Locale.ROOT), stateColor));
+        Api.Window day = window("day");
+        if (day != null) {
+            out.add(new Chip("Today " + Format.signed(day.profit()), t.signed(day.profit())));
+        }
+        double used = ctx.dailyUsed(now);
+        if (ctx.config.dailyLimitCoins > 0 && used > 0) {
+            double share = used / ctx.config.dailyLimitCoins;
+            out.add(new Chip("Limit " + Math.min(100, (int) Math.floor(share * 100)) + "%", share >= 0.9 ? t.warning : t.textDim));
+        }
+        out.add(new Chip(m.slotsUsed() + "/" + m.slots() + " slots", t.textDim));
+        var x = ExecView.of(o);
+        if (x != null && x.mode() != ExecView.Mode.OFF) {
+            out.add(new Chip("Exec " + x.mode().name().toLowerCase(Locale.ROOT), x.mode() == ExecView.Mode.AUTO ? t.accent : t.warning));
+        }
+        // What needs you.
+        if (ctl.killed()) {
+            out.add(new Chip("Kill switch on", t.negative));
+        }
+        if (x != null && x.fault() != null) {
+            out.add(new Chip("Executor fault", t.negative));
+        }
+        if (!ctl.dryRun() && ctl.running() && (x == null || x.mode() == ExecView.Mode.OFF)) {
+            out.add(new Chip("Executor off", t.warning));
+        }
+        if (x != null && x.mode() != ExecView.Mode.OFF && Boolean.FALSE.equals(x.cookie)) {
+            out.add(new Chip("No Cookie Buff", t.warning));
+        }
+        if (x != null && x.freeSlots >= 0 && x.freeSlots < 4) {
+            out.add(new Chip(x.freeSlots + " free slots", t.warning));
+        }
+        int outbid = 0;
+        for (Api.OpenFlip f : m.open()) {
+            boolean buying = "buying".equals(f.state()) && f.buy() != null && f.buy().live();
+            Standing st = standing(f, buying ? f.buy() : f.liveSell(), buying);
+            if (st != null && st.state() == Standing.State.OUTBID) {
+                outbid++;
+            }
+        }
+        if (outbid > 0) {
+            out.add(new Chip(outbid + " outbid", t.warning));
+        }
+        Book b = ctx.client.book;
+        if (b.lastUpdated > 0 && now - b.lastUpdated > 120_000) {
+            out.add(new Chip("Data " + Format.duration(now - b.lastUpdated) + " old", t.warning));
+        }
+        return out;
+    }
+
+    /** SkyFlip's way: the brand, a wrapping line of chips, and the toasts under them. */
+    private void layoutChips(int cw, int ch, boolean panel, List<ClientContext.Toast> toasts, long now) {
+        Theme t = ui.t;
+        int corner = ctx.config.hudCorner;
+        boolean right = corner == 1 || corner == 3;
+        boolean bottom = corner >= 2;
+        int margin = 4;
+        int maxW = Math.min(cw - 2 * margin, 320);
+        List<List<Chip>> lines = new ArrayList<>();
+        if (panel) {
+            List<Chip> all = new ArrayList<>();
+            all.add(new Chip("\u25C6 SkyBz", t.accent));
+            all.addAll(chips(now));
+            List<Chip> line = new ArrayList<>();
+            int lw = 0;
+            for (Chip c : all) {
+                int w = ui.badgeWidth(c.text()) + 3;
+                if (!line.isEmpty() && lw + w > maxW) {
+                    lines.add(line);
+                    line = new ArrayList<>();
+                    lw = 0;
+                }
+                line.add(c);
+                lw += w;
+            }
+            if (!line.isEmpty()) {
+                lines.add(line);
+            }
+        }
+        int lineH = 14;
+        int blockH = lines.size() * lineH;
+        int y0 = (bottom ? ch - margin - blockH : margin) + ctx.config.hudOffsetY;
+        y0 = Math.max(0, Math.min(ch - blockH, y0));
+        int y = y0;
+        for (List<Chip> line : lines) {
+            int lw = 0;
+            for (Chip c : line) {
+                lw += ui.badgeWidth(c.text()) + 3;
+            }
+            int x = (right ? cw - margin - lw + 3 : margin) + ctx.config.hudOffsetX;
+            x = Math.max(0, Math.min(cw - lw, x));
+            for (Chip c : line) {
+                ui.badge(x, y, c.text(), c.color());
+                x += ui.badgeWidth(c.text()) + 3;
+            }
+            y += lineH;
+        }
+        int tw = Math.min(220, cw - 2 * margin);
+        int tx = right ? cw - margin - tw : margin;
+        int ty = bottom ? y0 - 4 : y0 + blockH + (lines.isEmpty() ? 0 : 2);
+        for (ClientContext.Toast toast : toasts) {
+            int h = toastHeight(toast, tw);
+            Rect r = new Rect(tx, bottom ? ty - h : ty, tw, h);
+            if (r.y() < 0 || r.bottom() > ch) {
+                break;
+            }
+            drawToast(r, toast, now);
+            ty = bottom ? r.y() - 4 : r.bottom() + 4;
         }
     }
 

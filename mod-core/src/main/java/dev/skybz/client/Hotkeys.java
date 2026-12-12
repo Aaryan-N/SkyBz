@@ -68,9 +68,9 @@ public final class Hotkeys {
             }
             case CYCLE_HUD -> {
                 ctx.config.hudEnabled = true;
-                ctx.config.hudLayout = (ctx.config.hudLayout + 1) % 4;
+                ctx.config.hudLayout = (ctx.config.hudLayout + 1) % 5;
                 ctx.save();
-                return "HUD: " + new String[] {"compact", "normal", "detailed", "dock"}[ctx.config.hudLayout];
+                return "HUD: " + new String[] {"compact", "normal", "detailed", "dock", "chips"}[ctx.config.hudLayout];
             }
             case TRADING_TOGGLE -> {
                 if (o == null) {

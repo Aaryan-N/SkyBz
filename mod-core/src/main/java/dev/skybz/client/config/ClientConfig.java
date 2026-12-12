@@ -16,7 +16,7 @@ import java.nio.file.StandardCopyOption;
 public final class ClientConfig {
     public static final String DEFAULT_URL = "http://127.0.0.1:8090";
     /** Bumped when a default changes for existing players (see {@link #normalized}). */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     /** The settings version this file was last saved with. */
     public int configVersion = 0;
@@ -39,7 +39,7 @@ public final class ClientConfig {
 
     // HUD.
     /** 0 compact, 1 normal, 2 detailed, 3 dock (a full-height panel down one side of the screen). */
-    public int hudLayout = 3;
+    public int hudLayout = 4;
     /** The dock's width in percent of the screen. */
     public int hudDockWidth = 28;
     /** Dock on both sides: account and positions on one, everything else on the other. */
@@ -188,8 +188,12 @@ public final class ClientConfig {
             hudLayout = 3;
             configVersion = 2;
         }
+        if (configVersion < 3) {
+            // Version 3 brought the chips (SkyFlip's way: a line of status chips and toasts, the details in the window).
+            hudLayout = 4;
+        }
         configVersion = VERSION;
-        hudLayout = Math.max(0, Math.min(3, hudLayout));
+        hudLayout = Math.max(0, Math.min(4, hudLayout));
         hudDockWidth = Math.max(18, Math.min(45, hudDockWidth));
         hudOpacity = Math.max(0, Math.min(100, hudOpacity));
         windowOpacity = Math.max(20, Math.min(100, windowOpacity));

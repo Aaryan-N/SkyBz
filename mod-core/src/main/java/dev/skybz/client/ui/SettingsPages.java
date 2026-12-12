@@ -186,7 +186,7 @@ final class SettingsPages {
 
     // --- HUD ---------------------------------------------------------------------------------------------------------
 
-    static final List<String> LAYOUTS = List.of("Compact", "Normal", "Detailed", "Dock (full height)");
+    static final List<String> LAYOUTS = List.of("Compact", "Normal", "Detailed", "Dock (full height)", "Chips");
     static final List<String> CORNERS = List.of("Top left", "Top right", "Bottom left", "Bottom right");
     static final List<String> SIDES = List.of("Left side", "Right side");
 
