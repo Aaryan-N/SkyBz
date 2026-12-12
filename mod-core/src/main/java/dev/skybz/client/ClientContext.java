@@ -38,11 +38,37 @@ public final class ClientContext {
     public final dev.skybz.client.bazaar.OrderWatch watch = new dev.skybz.client.bazaar.OrderWatch();
     /** Sounds the game should play: "outbid", "filled", "assist". Drained by the game thread. */
     public final ConcurrentLinkedQueue<String> sounds = new ConcurrentLinkedQueue<>();
-    /** The in-game executor; null until the game attaches one (and in tests that don't). */
-    public volatile dev.skybz.client.exec.BazaarExecutor executor;
-    /** SkyFlip AutoBuy's staff checks and rest cycle around the executor (set by the game). */
-    public volatile dev.skybz.client.exec.SessionGuard guard;
-    public volatile dev.skybz.client.exec.ExecutorLink link;
+
+    /**
+     * SkyCoord gave the game to the other side: SkyBz stops acting (no HUD panel, no Bazaar menu
+     * overlay or click handling) but never stops tracking. Chat, menus, the backend feed, toasts, chat lines and
+     * sounds all go on, so a fill or sale while asleep is recorded and shown. False without SkyCoord.
+     */
+    public volatile boolean dormant;
+
+    /** SkyCoord's master look in place of this mod's own theme, HUD scale and sounds; null without SkyCoord. */
+    public volatile Look look;
+
+    /** What SkyCoord sets for every mod (names follow SkyFlip). */
+    public record Look(String theme, boolean highContrast, boolean colorblindSafe, boolean reducedMotion, float hudScale, boolean sounds) {}
+
+    /** The theme to draw with: SkyCoord's when it sets one, else the player's own. */
+    public dev.skybz.client.ui.Theme theme() {
+        Look l = look;
+        return l == null ? dev.skybz.client.ui.Theme.of(config.theme, false, false)
+                : dev.skybz.client.ui.Theme.of(l.theme(), l.highContrast(), l.colorblindSafe());
+    }
+
+    public float hudScale() {
+        Look l = look;
+        return l == null ? config.hudScale : l.hudScale();
+    }
+
+    /** Sounds allowed (SkyCoord's master switch; each sound's own setting still applies). */
+    public boolean soundsOn() {
+        Look l = look;
+        return l == null || l.sounds();
+    }
     /** Price alerts and their inbox. */
     public final dev.skybz.client.bazaar.PriceAlerts alerts = new dev.skybz.client.bazaar.PriceAlerts();
     /** Sends a command to the server without the slash ("bz Coal", "pickupstash"); set by the game. */
@@ -82,27 +108,6 @@ public final class ClientContext {
 
     public void shutdown() {
         client.stop();
-        if (link != null) {
-            link.stop();
-        }
-    }
-
-    public dev.skybz.client.exec.BazaarExecutor.Guards guards() {
-        return new dev.skybz.client.exec.BazaarExecutor.Guards(config.execMaxOrderCoins, config.execPurseReserve, config.execMaxCommandsPerHour,
-                config.execClickDelayMs, config.execClickDelayVarianceMs, config.execCommandDelayMs, config.execCommandDelayVarianceMs, config.execStepTimeoutSeconds * 1000L, config.execAssistTimeoutSeconds * 1000L,
-                config.execStopAfterFailures);
-    }
-
-    /** Creates the executor (switched off) on top of the game's {@code port} and starts its link to the backend. */
-    public void attachExecutor(dev.skybz.client.exec.GamePort port, String version) {
-        var journal = new dev.skybz.client.exec.Journal(configDir);
-        executor = new dev.skybz.client.exec.BazaarExecutor(port, this::guards, chat::add, journal, new java.util.Random());
-        link = new dev.skybz.client.exec.ExecutorLink(client, executor, version);
-        link.start();
-    }
-
-    public dev.skybz.client.exec.Journal journal() {
-        return executor == null ? null : executor.journal();
     }
 
     /** Saves the settings; a failure is reported in chat rather than thrown at the game. */
@@ -144,7 +149,7 @@ public final class ClientContext {
 
     /** A chat line from the server: fills of the player's own orders. */
     public void onChat(String line, long now) {
-        var seen = dev.skybz.client.exec.BazaarText.seen(dev.skybz.client.exec.BazaarText.clean(line));
+        var seen = dev.skybz.client.bazaar.BazaarText.seen(dev.skybz.client.bazaar.BazaarText.clean(line));
         if (seen != null && "setup".equals(seen.kind()) && seen.coins() != null) {
             if (config.dailyDay != day(now)) {
                 config.dailyDay = day(now);
@@ -181,11 +186,6 @@ public final class ClientContext {
 
     /** Called every client tick: turns new backend notices into toasts, and checks your orders against the market. */
     public void tick(long now) {
-        var x = executor;
-        if (x != null) {
-            x.pickupStash = config.execPickupStash;
-            x.stashMinFreeSlots = config.execStashMinFreeSlots;
-        }
         var fired = alerts.check(config.alerts, client.book, now);
         if (!fired.isEmpty()) {
             for (var f : fired) {

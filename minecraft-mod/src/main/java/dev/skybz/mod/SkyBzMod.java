@@ -32,9 +32,8 @@ import org.slf4j.LoggerFactory;
 /**
  * Fabric entry point: registration glue only; behaviour lives in mod-core.
  *
- * <p>Shows the backend's state and sends its commands (start, pause, stop, kill) over HTTP. The in-game executor
- * (live trading) is off at every start; switched on with {@code /skybz exec assist|auto confirm}, it carries out the
- * backend's orders in the Bazaar menus. The stop key (F10 by default, also inside menus) switches it off at once.
+ * <p>Shows the backend's state and sends its commands (start, pause, stop, kill) over HTTP. The executor that carries
+ * out the backend's orders in the Bazaar menus, the staff check and the breaks are SkyCoord's: SkyBz only shows.
  */
 public final class SkyBzMod implements ClientModInitializer {
     private static final Logger LOG = LoggerFactory.getLogger("SkyBz");
@@ -55,18 +54,11 @@ public final class SkyBzMod implements ClientModInitializer {
 
         KeyMapping open = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.skybz.open", InputConstants.Type.KEYBOARD, InputConstants.KEY_RCONTROL, CATEGORY));
-        KeyMapping stop = KeyMappingHelper.registerKeyMapping(
-                new KeyMapping("key.skybz.exec_stop", InputConstants.Type.KEYBOARD, InputConstants.KEY_F10, CATEGORY));
         // The rest: some bound by default (F7-F9 and O are unused by vanilla and SkyBlock), the others for the player to set.
         java.util.Map<Hotkeys.Action, KeyMapping> keys = new java.util.EnumMap<>(Hotkeys.Action.class);
         for (Hotkeys.Action a : Hotkeys.Action.values()) {
-            if (a == Hotkeys.Action.EXEC_STOP) {
-                continue;
-            }
             int def = switch (a) {
                 case TRADING_TOGGLE -> InputConstants.KEY_F7;
-                case EXEC_ASSIST -> InputConstants.KEY_F8;
-                case EXEC_AUTO -> InputConstants.KEY_F9;
                 case OPEN_ORDERS -> InputConstants.KEY_O;
                 default -> InputConstants.UNKNOWN.getValue();
             };
@@ -74,9 +66,7 @@ public final class SkyBzMod implements ClientModInitializer {
                     InputConstants.Type.KEYBOARD, def, CATEGORY)));
         }
 
-        McGamePort port = new McGamePort();
-        ctx.attachExecutor(port, BuildInfo.VERSION);
-        ctx.gameCommand = port::sendCommand;
+        ctx.gameCommand = SkyBzMod::sendCommand;
         ctx.openUrl = url -> Minecraft.getInstance().execute(() -> {
             try {
                 // The game's own "open this link?" prompt, which returns to the menu afterwards.
@@ -85,23 +75,20 @@ public final class SkyBzMod implements ClientModInitializer {
                 LOG.warn("Could not open {}: {}", url, e.toString());
             }
         });
-        guard = new dev.skybz.client.exec.SessionGuard(ctx.executor, () -> ctx.config, ctx.chat::add, new GuardGame(port));
-        ctx.guard = guard;
-        Hotkeys hotkeys = new Hotkeys(ctx, port::sendCommand);
+        // SkyCoord (if installed) gets the context now; nothing changes without it.
+        SkyCoordBridge.ctx = ctx;
+        SkyCoordBridge.wire();
+        Hotkeys hotkeys = new Hotkeys(ctx, SkyBzMod::sendCommand);
         new BazaarScreens(ctx).register();
-        // Key mappings don't fire while a menu is open, and the executor works in menus: catch the executor keys there
-        // too (never while typing in a text box or a sign).
+        // Key mappings don't fire while a menu is open: catch the trading keys there too (never while typing).
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> ScreenKeyboardEvents.beforeKeyPress(screen).register((s, event) -> {
-            // The player's own key press in a screen: whatever follows is theirs, not a staff check.
-            port.screenInput = true;
-            if (stop.matches(event)) {
-                stopExecutor();
+            if (ctx.dormant) {
                 return;
             }
             if (!(s instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>)) {
                 return;
             }
-            for (Hotkeys.Action a : new Hotkeys.Action[] {Hotkeys.Action.EXEC_ASSIST, Hotkeys.Action.EXEC_AUTO, Hotkeys.Action.KILL,
+            for (Hotkeys.Action a : new Hotkeys.Action[] {Hotkeys.Action.KILL,
                     Hotkeys.Action.TRADING_TOGGLE, Hotkeys.Action.PICKUP_STASH}) {
                 KeyMapping k = keys.get(a);
                 if (k != null && !k.isUnbound() && k.matches(event)) {
@@ -113,7 +100,7 @@ public final class SkyBzMod implements ClientModInitializer {
                 }
             }
         }));
-        // Every server line goes to the guard, the executor and the order watch, including lines the chat cleanup hides.
+        // Every server line goes to the order watch, including lines the chat cleanup hides.
         ClientReceiveMessageEvents.ALLOW_GAME.register((message, actionBar) -> actionBar
                 || !dev.skybz.client.bazaar.ChatFilter.hide(message.getString(), ctx.config.chatHideBazaarProgress, ctx.config.chatHideStashReminders));
         ClientReceiveMessageEvents.GAME.register((message, actionBar) -> onServerLine(message.getString(), actionBar));
@@ -127,17 +114,6 @@ public final class SkyBzMod implements ClientModInitializer {
             } catch (RuntimeException e) {
                 ctx.sidebar = null;
             }
-            while (stop.consumeClick()) {
-                stopExecutor();
-            }
-            try {
-                // Before the executor acts this tick: a staff check stops everything first.
-                guard.tick(now);
-                ctx.executor.tick(now);
-            } catch (RuntimeException e) {
-                LOG.error("Executor failed; switching it off", e);
-                ctx.executor.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.OFF);
-            }
             while (open.consumeClick()) {
                 openScreen(null);
             }
@@ -148,13 +124,8 @@ public final class SkyBzMod implements ClientModInitializer {
             }
             String sound;
             while ((sound = ctx.sounds.poll()) != null) {
-                playSound(sound);
-            }
-            long pings = ctx.executor.assistPings.get();
-            if (pings != assistPingsSeen) {
-                assistPingsSeen = pings;
-                if (ctx.config.execAssistSound) {
-                    playSound("assist");
+                if (ctx.soundsOn()) {
+                    playSound(sound);
                 }
             }
             String line;
@@ -189,7 +160,7 @@ public final class SkyBzMod implements ClientModInitializer {
         // The split dock can stand in for the scoreboard; the game's own then stays hidden (back as soon as the dock
         // steps aside for a menu, or the option is off).
         HudElementRegistry.replaceElement(VanillaHudElements.SCOREBOARD, vanilla -> (graphics, deltaTracker) -> {
-            if (SkyBzScreen.isOpen() || McCompat.menuOpen() || !hud.replacesScoreboard()) {
+            if (ctx.dormant || SkyBzScreen.isOpen() || McCompat.menuOpen() || !hud.replacesScoreboard()) {
                 vanilla.extractRenderState(graphics, deltaTracker);
             }
         });
@@ -228,102 +199,14 @@ public final class SkyBzMod implements ClientModInitializer {
         if (actionBar) {
             return;
         }
-        try {
-            guard.onChat(dev.skybz.client.exec.BazaarText.clean(text), System.currentTimeMillis());
-        } catch (RuntimeException e) {
-            LOG.warn("Guard failed on a chat message", e);
-        }
-        if (ctx.executor != null) {
-            ctx.executor.onChat(text);
-        }
         ctx.onChat(text, System.currentTimeMillis());
     }
 
-    private long assistPingsSeen;
-    private dev.skybz.client.exec.SessionGuard guard;
-    /** The server logged out of for a break, to come back to. */
-    private net.minecraft.client.multiplayer.ServerData restServer;
-
-    /** The game side of the guard: copied from SkyFlip AutoBuy's mod (logging out and back in, warps, the alarm). */
-    private final class GuardGame implements dev.skybz.client.exec.SessionGuard.Game {
-        private final McGamePort port;
-
-        GuardGame(McGamePort port) {
-            this.port = port;
-        }
-
-        @Override
-        public boolean ready() {
-            return port.ready();
-        }
-
-        @Override
-        public boolean inSkyBlock() {
-            return port.onSkyBlock();
-        }
-
-        @Override
-        public boolean onIsland() {
-            return port.onPrivateIsland();
-        }
-
-        @Override
-        public boolean userInput() {
-            return port.userInput();
-        }
-
-        @Override
-        public dev.skybz.client.exec.StaffCheck.Snapshot snapshot(boolean acting) {
-            return port.staffSnapshot(acting);
-        }
-
-        @Override
-        public void command(String command) {
-            port.sendCommand(command);
-        }
-
-        @Override
-        public void disconnect(String why) {
-            Minecraft client = Minecraft.getInstance();
-            restServer = client.getCurrentServer();
-            if (restServer == null || client.isLocalServer()) {
-                guard.rest().cancel("NOT ON A SERVER");
-                return;
-            }
-            client.schedule(() -> {
-                if (client.level != null) {
-                    client.disconnectFromWorld(net.minecraft.network.chat.Component.literal(why));
-                }
-            });
-        }
-
-        @Override
-        public void reconnect() {
-            Minecraft client = Minecraft.getInstance();
-            if (restServer == null) {
-                guard.rest().cancel("NO SERVER TO RETURN TO");
-                return;
-            }
-            // Still trying from the last attempt: let it finish.
-            if (client.gui.screen() instanceof net.minecraft.client.gui.screens.ConnectScreen) {
-                return;
-            }
-            var server = restServer;
-            client.schedule(() -> {
-                if (client.level == null) {
-                    net.minecraft.client.gui.screens.ConnectScreen.startConnecting(
-                            new net.minecraft.client.gui.screens.multiplayer.JoinMultiplayerScreen(new net.minecraft.client.gui.screens.TitleScreen()),
-                            client, net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(server.ip), server, false, null);
-                }
-            });
-        }
-
-        @Override
-        public void alarm() {
-            var sm = Minecraft.getInstance().getSoundManager();
-            var pling = net.minecraft.sounds.SoundEvents.NOTE_BLOCK_PLING.value();
-            sm.play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(pling, 0.5f, 1f));
-            sm.play(net.minecraft.client.resources.sounds.SimpleSoundInstance.forUI(net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BASS.value(), 0.5f, 1f));
+    /** A command to the server, as if typed (without the slash). */
+    private static void sendCommand(String command) {
+        var mc = Minecraft.getInstance();
+        if (mc.player != null && mc.getConnection() != null) {
+            mc.getConnection().sendCommand(command);
         }
     }
 
@@ -344,13 +227,6 @@ public final class SkyBzMod implements ClientModInitializer {
             c.getSource().sendFeedback(McCompat.chatMessage(line));
         }
         return 1;
-    }
-
-    private void stopExecutor() {
-        if (ctx.executor != null && ctx.executor.mode() != dev.skybz.client.exec.BazaarExecutor.Mode.OFF) {
-            ctx.executor.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.OFF);
-            ctx.chat.add("Executor OFF (stop key).");
-        }
     }
 
     private void openScreen(String page) {

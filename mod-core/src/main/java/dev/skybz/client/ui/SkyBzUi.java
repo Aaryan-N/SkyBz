@@ -9,7 +9,7 @@ import dev.skybz.client.Format;
 import dev.skybz.client.bazaar.BazaarMenu;
 import dev.skybz.client.bazaar.OrderWatch;
 import dev.skybz.client.bazaar.Standing;
-import dev.skybz.client.exec.BazaarExecutor;
+import dev.skybz.client.ExecView;
 import dev.skybz.client.net.Api;
 import dev.skybz.client.net.BackendClient;
 import dev.skybz.client.net.Book;
@@ -45,8 +45,6 @@ public final class SkyBzUi {
         ALERTS("Price alerts", "TRADING"),
         ACTIVITY("Activity", "TRADING"),
         EXECUTOR("Executor", "AUTOMATION"),
-        PACING("Limits & pacing", "AUTOMATION"),
-        SAFETY("Safety & breaks", "AUTOMATION"),
         STRATEGY("Strategy", "AUTOMATION"),
         HUD("HUD", "SETTINGS"),
         OVERLAYS("Bazaar menus", "SETTINGS"),
@@ -62,7 +60,7 @@ public final class SkyBzUi {
         }
 
         boolean settingsPage() {
-            return this == PACING || this == SAFETY || this == HUD || this == OVERLAYS || this == NOTIFICATIONS || this == SETTINGS;
+            return this == HUD || this == OVERLAYS || this == NOTIFICATIONS || this == SETTINGS;
         }
     }
 
@@ -98,13 +96,12 @@ public final class SkyBzUi {
                 case "FLIPS" -> "MARKET";
                 case "RISK" -> "STRATEGY";
                 case "MYORDERS" -> "MY_ORDERS";
-                case "LIMITS", "PACE" -> "PACING";
+                case "LIMITS", "PACE", "PACING", "BREAKS", "STAFF", "SAFETY" -> "EXECUTOR";
                 case "BAZAAR", "MENUS" -> "OVERLAYS";
                 case "CHAT", "SOUNDS" -> "NOTIFICATIONS";
                 case "GENERAL", "CONNECTION" -> "SETTINGS";
                 case "BOOKMARKS", "WATCH" -> "WATCHLIST";
                 case "ALERT", "PRICEALERTS" -> "ALERTS";
-                case "BREAKS", "STAFF" -> "SAFETY";
                 default -> n;
             };
             for (Page p : Page.values()) {
@@ -160,7 +157,7 @@ public final class SkyBzUi {
     // --- frame ----------------------------------------------------------------------------------------------------
 
     public void render(Canvas c, double mx, double my, long now) {
-        ui.begin(c, Theme.of(ctx.config.theme, false, false), mx, my, now);
+        ui.begin(c, ctx.theme(), mx, my, now);
         try {
             draw(c, now);
         } finally {
@@ -195,11 +192,11 @@ public final class SkyBzUi {
                     : t.textDim);
             right -= 4;
         }
-        var exec = ctx.executor;
-        if (exec != null && exec.mode() != BazaarExecutor.Mode.OFF) {
+        var exec = ExecView.of(ctx.client.orders);
+        if (exec != null && exec.mode() != ExecView.Mode.OFF) {
             String e = "EXEC " + exec.mode();
             right -= ui.badgeWidth(e);
-            ui.badge(right, head.y() + 6, e, exec.mode() == BazaarExecutor.Mode.AUTO ? t.negative : t.warning);
+            ui.badge(right, head.y() + 6, e, exec.mode() == ExecView.Mode.AUTO ? t.negative : t.warning);
             right -= 4;
         }
         String conn = connLabel();
@@ -276,7 +273,7 @@ public final class SkyBzUi {
             case ALERTS -> drawAlerts(body, now);
             case EXECUTOR -> drawExecutor(body, now);
             case STRATEGY -> drawStrategy(body);
-            case PACING, SAFETY, HUD, OVERLAYS, NOTIFICATIONS, SETTINGS -> settings.draw(page, body);
+            case HUD, OVERLAYS, NOTIFICATIONS, SETTINGS -> settings.draw(page, body);
         }
     }
 
@@ -394,9 +391,9 @@ public final class SkyBzUi {
                 : t.signed(day.profit()));
         tile(tiles[4], "Last hour", hour == null ? "-" : Format.signed(hour.profit()), hour == null ? "" : hour.flips() + " sold", hour == null
                 ? t.textDim : t.signed(hour.profit()));
-        var x = ctx.executor;
+        var x = ExecView.of(ctx.client.orders);
         tile(tiles[5], "Executor", x == null ? "-" : x.mode().name(), x == null ? "" : ui.fit(x.activity(), tiles[5].w() - 10), x == null
-                || x.mode() == BazaarExecutor.Mode.OFF ? t.textDim : t.warning);
+                || x.mode() == ExecView.Mode.OFF ? t.textDim : t.warning);
 
         int y = r.y() + 76;
         ui.text("Positions (" + m.open().size() + ", " + m.slotsUsed() + "/" + m.slots() + " slots)", r.x(), y, t.textDim);
@@ -811,62 +808,41 @@ public final class SkyBzUi {
 
     private void drawExecutor(Rect r, long now) {
         Theme t = ui.t;
-        var x = ctx.executor;
-        if (x == null) {
-            ui.text("The executor is not available here.", r.x(), r.y() + 4, t.textDim);
-            return;
-        }
-        var cfg = ctx.config;
-        var st = ctx.link == null ? null : ctx.link.status;
+        var x = ExecView.of(ctx.client.orders);
         int gap = 18;
         int half = (r.w() - gap) / 2;
         Rect leftCol = new Rect(r.x(), r.y(), half, r.h());
         Rect rightCol = new Rect(r.x() + half + gap, r.y(), r.w() - half - gap, r.h());
 
-        // Left: mode and what it sees.
+        // Left: what the executor (in SkyCoord) reports through the engine.
         int y = leftCol.y();
-        y = heading(leftCol, y, "MODE");
-        int bx = leftCol.x();
-        for (var m : BazaarExecutor.Mode.values()) {
-            String label = m.name().charAt(0) + m.name().substring(1).toLowerCase(Locale.ROOT);
-            Ui.Style style = x.mode() == m ? (m == BazaarExecutor.Mode.AUTO ? Ui.Style.DANGER : Ui.Style.PRIMARY) : Ui.Style.SECONDARY;
-            if (ui.button("mode" + m, new Rect(bx, y, 64, 18), label, style) && x.mode() != m) {
-                if (m == BazaarExecutor.Mode.AUTO) {
-                    confirmExec = "auto";
-                } else {
-                    x.setMode(m);
-                    confirmExec = null;
-                    say("Executor " + m);
-                }
-            }
-            bx += 68;
-        }
-        y += 24;
-        for (String line : ui.wrap("Off does nothing. Assist opens the menus and fills in each order; you click every final confirm. Auto clicks"
-                + " it too. The stop key (F10) switches it off anywhere, even in menus.", leftCol.w())) {
+        y = heading(leftCol, y, "EXECUTOR (IN SKYCOORD)");
+        for (String line : ui.wrap("SkyCoord runs the executor, its limits, the staff check and the breaks. F8 Assist, F9 Auto, F10 off, or "
+                + "/skyexec; its settings are in config/skycoord/bazaar.json.", leftCol.w())) {
             ui.text(line, leftCol.x(), y, t.textFaint);
             y += 10;
         }
         y += 4;
-        y = heading(leftCol, y, "WHAT IT SEES");
-        y = row(leftCol, y, "Doing", x.activity(), t.text);
-        y = row(leftCol, y, "In SkyBlock", x.skyblock ? "yes" : "no", x.skyblock ? t.positive : t.negative);
-        y = row(leftCol, y, "Cookie Buff", x.cookie == null ? "can't read the tab list" : x.cookie ? "active" : "not active",
-                Boolean.TRUE.equals(x.cookie) ? t.positive : Boolean.FALSE.equals(x.cookie) ? t.negative : t.textDim);
-        y = row(leftCol, y, "Purse", x.purse == null ? "not shown in the sidebar" : Format.coins(x.purse), t.text);
-        y = row(leftCol, y, "Failures in a row", String.valueOf(x.failuresInRow()), x.failuresInRow() > 0 ? t.warning : t.textDim);
-        String linkError = ctx.link == null ? null : ctx.link.lastError;
-        String backend = st == null ? "not reachable" + (linkError == null ? "" : ": " + linkError)
-                : Boolean.TRUE.equals(st.live()) ? "LIVE (" + (st.queued() == null ? 0 : st.queued()) + " queued)" : "paper: sends nothing";
-        y = row(leftCol, y, "Backend", backend, st != null && Boolean.TRUE.equals(st.live()) ? t.negative : t.textDim);
-        if (st != null && st.fault() != null) {
-            ui.text("Fault", leftCol.x(), y + 3, t.negative);
-            ui.textFit(st.fault(), leftCol.x() + 116, y + 3, leftCol.w() - 116 - 78, t.negative);
-            if (ui.button("resume", new Rect(leftCol.right() - 72, y, 72, 16), "Resume", Ui.Style.SECONDARY)) {
-                say("Clearing the fault...");
-                ctx.client.control("resumeExecutor", null, null).thenAccept(this::say);
+        if (x == null) {
+            y = row(leftCol, y, "State", ctx.client.orders == null ? "engine not reachable" : "not heard from yet", t.textDim);
+        } else {
+            y = row(leftCol, y, "Mode", x.mode().name(), x.mode() == ExecView.Mode.OFF ? t.textDim : x.mode() == ExecView.Mode.AUTO ? t.negative : t.warning);
+            y = row(leftCol, y, "Doing", x.activity(), t.text);
+            y = row(leftCol, y, "In SkyBlock", x.skyblock ? "yes" : "no", x.skyblock ? t.positive : t.negative);
+            y = row(leftCol, y, "Cookie Buff", x.cookie == null ? "can't read the tab list" : x.cookie ? "active" : "not active",
+                    Boolean.TRUE.equals(x.cookie) ? t.positive : Boolean.FALSE.equals(x.cookie) ? t.negative : t.textDim);
+            y = row(leftCol, y, "Purse", x.purse == null ? "not shown in the sidebar" : Format.coins(x.purse), t.text);
+            y = row(leftCol, y, "Engine", Boolean.TRUE.equals(x.live()) ? "LIVE (" + (x.queued() == null ? 0 : x.queued()) + " queued)" : "paper: sends nothing",
+                    Boolean.TRUE.equals(x.live()) ? t.negative : t.textDim);
+            if (x.fault() != null) {
+                ui.text("Fault", leftCol.x(), y + 3, t.negative);
+                ui.textFit(x.fault(), leftCol.x() + 116, y + 3, leftCol.w() - 116 - 78, t.negative);
+                if (ui.button("resume", new Rect(leftCol.right() - 72, y, 72, 16), "Resume", Ui.Style.SECONDARY)) {
+                    say("Clearing the fault...");
+                    ctx.client.control("resumeExecutor", null, null).thenAccept(this::say);
+                }
+                y += 20;
             }
-            y += 20;
         }
         y += 4;
         y = heading(leftCol, y, "TRADING");
@@ -887,15 +863,15 @@ public final class SkyBzUi {
             y += 10;
         }
 
-        // Right: inventory and stash, then the limits in force.
+        // Right: inventory and stash.
         y = rightCol.y();
         y = heading(rightCol, y, "INVENTORY AND STASH");
-        int free = x.freeSlots;
+        int free = x == null ? -1 : x.freeSlots;
         y = row(rightCol, y, "Free slots", free < 0 ? "unknown" : free + " of 36", free < 0 ? t.textDim : free == 0 ? t.negative : free < 6 ? t.warning
                 : t.positive);
         ui.meter(new Rect(rightCol.x() + 116, y, Math.min(160, rightCol.w() - 120), 3), free < 0 ? 0 : (36 - free) / 36.0, free < 6 ? t.warning : t.accent);
         y += 8;
-        long stash = x.stash;
+        long stash = x == null ? 0 : x.stash;
         y = row(rightCol, y, "Stash", stash == 0 ? "empty" : stash < 0 ? "some items (count on Hypixel's next reminder)" : stash + " waiting",
                 stash == 0 ? t.textDim : t.warning);
         int held = 0;
@@ -911,7 +887,6 @@ public final class SkyBzUi {
         y = row(rightCol, y, "To list", held == 0 ? "nothing" : held + " items claimed, listed next", held == 0 ? t.textDim : t.text);
         y = row(rightCol, y, "In part-filled orders", waiting == 0 ? "nothing" : waiting + " items (" + (waiting + 63) / 64 + " slots if claimed)",
                 t.textDim);
-        y = row(rightCol, y, "Stash pickup", cfg.execPickupStash ? "automatic at " + cfg.execStashMinFreeSlots + "+ free slots" : "off", t.textDim);
         if (ui.button("pickStash", new Rect(rightCol.x() + 116, y + 2, 110, 16), "Pick up stash now", Ui.Style.SECONDARY)) {
             ctx.gameCommand.accept("pickupstash");
             say("Sent /pickupstash");
@@ -922,35 +897,16 @@ public final class SkyBzUi {
             ui.text(line, rightCol.x(), y, t.textFaint);
             y += 10;
         }
-        y += 6;
-        y = heading(rightCol, y, "YOUR LIMITS");
-        y = row(rightCol, y, "Most per order", Format.coins(cfg.execMaxOrderCoins), t.text);
-        y = row(rightCol, y, "Purse reserve", Format.coins(cfg.execPurseReserve), t.text);
-        y = row(rightCol, y, "Commands per hour", String.valueOf(cfg.execMaxCommandsPerHour), t.text);
-        y = row(rightCol, y, "Click wait", cfg.execClickDelayMs + " ± " + cfg.execClickDelayVarianceMs + " ms", t.text);
-        y = row(rightCol, y, "Between commands", SettingsPages.trim(cfg.execCommandDelayMs / 1000.0) + " ± "
-                + SettingsPages.trim(cfg.execCommandDelayVarianceMs / 1000.0) + " s", t.text);
-        if (ui.button("editLimits", new Rect(rightCol.x() + 116, y + 2, 110, 16), "Edit limits...", Ui.Style.SECONDARY)) {
-            page = Page.PACING;
-            settings.reset();
-        }
 
         if (confirmExec != null) {
             Rect box = new Rect(r.x(), r.bottom() - 52, r.w(), 50);
             ui.panel(box, t.surfaceRaised, t.negative);
-            String what = confirmExec.equals("auto")
-                    ? "AUTO clicks the final confirm itself, with real coins. Hypixel counts this as macroing: ban or wipe risk."
-                    : "LIVE trading spends real coins, with the live Strategy limits (start small).";
+            String what = "LIVE trading spends real coins, with the live Strategy limits (start small).";
             ui.textFit(what, box.x() + 10, box.y() + 9, box.w() - 20, t.text);
-            if (ui.button("confirmExec", new Rect(box.x() + 10, box.y() + 26, 130, 18), confirmExec.equals("auto") ? "Turn on AUTO" : "Switch to LIVE",
+            if (ui.button("confirmExec", new Rect(box.x() + 10, box.y() + 26, 130, 18), "Switch to LIVE",
                     Ui.Style.DANGER)) {
-                if (confirmExec.equals("auto")) {
-                    x.setMode(BazaarExecutor.Mode.AUTO);
-                    say("Executor AUTO. F10 stops it.");
-                } else {
-                    say("Switching to live...");
-                    ctx.client.control("dryRun", "switched from Minecraft", false).thenAccept(this::say);
-                }
+                say("Switching to live...");
+                ctx.client.control("dryRun", "switched from Minecraft", false).thenAccept(this::say);
                 confirmExec = null;
             }
             if (ui.button("cancelExec", new Rect(box.x() + 146, box.y() + 26, 70, 18), "Cancel", Ui.Style.SECONDARY)) {
@@ -1253,7 +1209,8 @@ public final class SkyBzUi {
     static final List<Field> STRATEGY = List.of(
             new Field("budgetCap", "Budget in play", Kind.COINS, "Coins tied up at once: buy orders plus unsold items"),
             new Field("perItemCap", "Most per product", Kind.COINS, "Coins in any one product"),
-            new Field("dailyBuyCap", "Most bought per day", Kind.COINS, "Hypixel's own limit is 15B a day"),
+            new Field("dailyBuyCap", "Most placed per day", Kind.COINS, "Buy orders and sell offers, re-bids and re-lists too; Hypixel's limit is 15B"),
+            new Field("sellReserveShare", "Kept for selling %", Kind.PCT, "Of the daily cap: buying stops there so what was bought can be listed"),
             new Field("maxOpenOrders", "Order slots", Kind.INT, "Bazaar allows 14, 21 or 28 with Bazaar Flipper"),
             new Field("maxNewPerUpdate", "New flips per update", Kind.INT, "How fast it opens positions (an update is ~20 s)"),
             new Field("minOrderCoins", "Smallest order", Kind.COINS, "Skip orders worth less than this"),
@@ -1264,7 +1221,8 @@ public final class SkyBzUi {
             new Field("maxBuyHours", "Give up buying after h", Kind.NUM, "Cancel a buy order that hasn't filled by then"),
             new Field("maxSellHours", "Cut the price after h", Kind.NUM, "Then the sell offer may go down to the stop-loss price"),
             new Field("repriceIntervalSeconds", "Re-bid at most every s", Kind.NUM, "How soon it answers being outbid"),
-            new Field("maxReprices", "Max re-bids per order", Kind.INT, "0: no cap, re-bid while the margin holds"),
+            new Field("maxReprices", "Max re-bids per order", Kind.INT, "Buy orders only (each counts against the daily limit); 0: no cap"),
+            new Field("rebidMarginShare", "Re-bid margin kept %", Kind.PCT, "Of the opening margin; stops bidding wars (0: off)"),
             new Field("useFlipOrder", "Use Flip Order", Kind.BOOL, "on: filled buy orders become sell offers, no claiming"),
             new Field("maxPerProduct", "Batches per product", Kind.INT, "Buy again while earlier batches still sell"),
             new Field("maxOrderItems", "Largest order (items)", Kind.NUM, "Part-filled cancels are claimed (~2,240 fit)"),

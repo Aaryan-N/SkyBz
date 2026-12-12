@@ -1,6 +1,6 @@
 # How SkyBz scores a flip
 
-Code: `backend-rs/src/score/` (pure functions: no clock, no I/O, unit-tested). Every snapshot (every ~20 s) every
+Code (in SkyCoord): `engines/bazaar/src/score/` (pure functions: no clock, no I/O, unit-tested). Every snapshot (every ~20 s) every
 product with both a buy order and a sell offer is scored; `GET /api/v1/flips` lists them best first, and `?all=true`
 also shows the ones that failed a gate, with the reasons.
 

@@ -154,8 +154,6 @@ final class SettingsPages {
         int off = ui.beginScroll(id, area, 900);
         Form f = new Form(ui, area, area.y() - off, 170);
         switch (page) {
-            case PACING -> pacing(f);
-            case SAFETY -> safety(f);
             case HUD -> hud(f);
             case OVERLAYS -> overlays(f);
             case NOTIFICATIONS -> notifications(f);
@@ -186,124 +184,9 @@ final class SettingsPages {
         ui.textFit(msg, bar.x() + 156, bar.y() + 6, bar.w() - 156, d > 0 ? t.accent : t.textFaint);
     }
 
-    // --- Limits & pacing ------------------------------------------------------------------------------------------
-
-    /** Pace presets: click delay, its variance, command delay, its variance (ms). */
-    static final String[] PRESETS = {"Quick", "Human", "Careful", "Slow"};
-    static final int[][] PRESET_MS = {{400, 150, 2_000, 1_200}, {650, 250, 4_000, 2_500}, {1_000, 400, 8_000, 5_000}, {1_500, 600, 15_000, 8_000}};
-
-    private void pacing(Form f) {
-        ClientConfig c = ctx.config;
-        Theme t = ui.t;
-        f.section("YOUR LIMITS", "Checked in game before every click. The backend can never raise them.");
-        num(f, "nMaxOrder", "Most per buy order", c.execMaxOrderCoins, NumKind.COINS, "coins", "Like 5m, 750k or 1.2b", v -> c.execMaxOrderCoins = v);
-        num(f, "nReserve", "Purse reserve", c.execPurseReserve, NumKind.COINS, "coins", "Never place an order that leaves less than this",
-                v -> c.execPurseReserve = v);
-        num(f, "nPerHour", "Commands per hour", c.execMaxCommandsPerHour, NumKind.INT, null, "Each command is a few clicks (1 to 2000)",
-                v -> c.execMaxCommandsPerHour = (int) v);
-        num(f, "nFails", "Off after failures", c.execStopAfterFailures, NumKind.INT, "in a row", "0 never switches it off",
-                v -> c.execStopAfterFailures = (int) v);
-
-        f.section("CLICK PACING", "Every wait is the base plus or minus a fresh random amount, counted from the moment its menu appears "
-                + "(a player reads the menu first). Presets fill all four at once.");
-        Rect pr = f.row("Presets", null, f.width(), 0);
-        int px = pr.x();
-        for (int i = 0; i < PRESETS.length; i++) {
-            int[] p = PRESET_MS[i];
-            boolean on = c.execClickDelayMs == p[0] && c.execClickDelayVarianceMs == p[1] && c.execCommandDelayMs == p[2]
-                    && c.execCommandDelayVarianceMs == p[3];
-            String label = PRESETS[i] + " " + p[0] + "±" + p[1];
-            int cw = ui.chipWidth(label, on);
-            if (px + cw > f.x() + f.width()) {
-                break;
-            }
-            if (ui.chip("preset" + i, new Rect(px, pr.y(), cw, 16), label, on)) {
-                c.execClickDelayMs = p[0];
-                c.execClickDelayVarianceMs = p[1];
-                c.execCommandDelayMs = p[2];
-                c.execCommandDelayVarianceMs = p[3];
-                c.normalized();
-                ctx.save();
-                synced.clear();
-                owner.say("Pacing: " + PRESETS[i]);
-            }
-            px += cw + 4;
-        }
-        num(f, "nClick", "Wait before a click", c.execClickDelayMs, NumKind.INT, "ms", "Base wait before every click, sign and command (0 to 5000)",
-                v -> c.execClickDelayMs = (int) v);
-        num(f, "nClickVar", "   plus or minus", c.execClickDelayVarianceMs, NumKind.INT, "ms", "Random each time; at most the wait itself",
-                v -> c.execClickDelayVarianceMs = (int) v);
-        num(f, "nCmd", "Between commands", c.execCommandDelayMs / 1000.0, NumKind.DEC, "s", "A pause like a player deciding what to do next",
-                v -> c.execCommandDelayMs = (int) Math.round(v * 1000));
-        num(f, "nCmdVar", "   plus or minus", c.execCommandDelayVarianceMs / 1000.0, NumKind.DEC, "s", "Random each time",
-                v -> c.execCommandDelayVarianceMs = (int) Math.round(v * 1000));
-        f.value("Now", "a click waits " + Math.max(0, c.execClickDelayMs - c.execClickDelayVarianceMs) + " to "
-                + (c.execClickDelayMs + c.execClickDelayVarianceMs) + " ms; commands " + trim(Math.max(0, c.execCommandDelayMs - c.execCommandDelayVarianceMs) / 1000.0)
-                + " to " + trim((c.execCommandDelayMs + c.execCommandDelayVarianceMs) / 1000.0) + " s apart", t.text);
-
-        f.section("TIMEOUTS", null);
-        num(f, "nStep", "Menu step timeout", c.execStepTimeoutSeconds, NumKind.INT, "s", "A step that takes longer ends the command (it always outlasts the click wait)",
-                v -> c.execStepTimeoutSeconds = (int) v);
-        num(f, "nAssist", "Assist waits for you", c.execAssistTimeoutSeconds, NumKind.INT, "s", "How long Assist holds a confirm screen for your click",
-                v -> c.execAssistTimeoutSeconds = (int) v);
-        boolean ping = f.toggle("assistSound", "Ping in Assist", c.execAssistSound, "A sound when a confirm screen waits for you");
-        var x = ctx.executor;
-        if (x != null) {
-            boolean rec = f.toggle("record", "Record menus", x.journal().recording(), "Every menu and chat line to config/skybz/menus.log");
-            if (rec != x.journal().recording()) {
-                x.journal().setRecording(rec);
-            }
-        }
-
-        f.section("INVENTORY AND STASH", "Cancelling or re-bidding a part-filled buy order claims what it bought into your inventory; what doesn't fit "
-                + "goes to the stash. SkyBz lists those items at once, holds re-bids that would overflow, and picks the stash up when there is room.");
-        boolean stash = f.toggle("pickupStash", "Pick up the stash", c.execPickupStash, "Sends /pickupstash between commands");
-        num(f, "nStashSlots", "...when this many slots free", c.execStashMinFreeSlots, NumKind.INT, "slots", "1 to 36",
-                v -> c.execStashMinFreeSlots = (int) v);
-        if (ping != c.execAssistSound || stash != c.execPickupStash) {
-            c.execAssistSound = ping;
-            c.execPickupStash = stash;
-            ctx.save();
-        }
-    }
-
-    // --- Safety & breaks -------------------------------------------------------------------------------------------
-
-    private void safety(Form f) {
-        ClientConfig c = ctx.config;
-        Theme t = ui.t;
-        f.section("STAFF CHECKS", "The executor switches off at once, with an alarm, when one of these happens without your own key or mouse.");
-        boolean rot = f.toggle("scRot", "Camera turned", c.staffCheckRotation, "Your view moved without the mouse");
-        boolean blocks = f.toggle("scBlocks", "Block placed next to you", c.staffCheckBlocks, null);
-        boolean cage = f.toggle("scCage", "Caged", c.staffCheckCage, "Blocks all around you");
-        boolean hotbar = f.toggle("scHotbar", "Hotbar or menu changed", c.staffCheckHotbarMenu, "A slot change or a menu SkyBz did not open");
-        boolean tp = f.toggle("scTp", "Teleported", c.staffCheckTeleport, "Reboot transfers and SkyBz's own warps don't count");
-        var guard = ctx.guard;
-        String last = guard == null ? null : guard.lastStaffCheck();
-        f.value("Last seen", last == null ? "none this session" : last, last == null ? t.textFaint : t.negative);
-
-        f.section("REST CYCLE", "Breaks like a player's: run for a while, log out, log back in, go to the island and switch the executor back on.");
-        boolean rest = f.toggle("restOn", "Take breaks", c.restCycle, "Off by default");
-        num(f, "nRun", "Run for", c.restFlipMinutes, NumKind.INT, "min", "10 to 1440", v -> c.restFlipMinutes = (long) v);
-        num(f, "nRunVar", "   plus or minus", c.restFlipVarianceMinutes, NumKind.INT, "min", null, v -> c.restFlipVarianceMinutes = (long) v);
-        num(f, "nBreak", "Break for", c.restBreakMinutes, NumKind.INT, "min", "5 to 1440", v -> c.restBreakMinutes = (long) v);
-        num(f, "nBreakVar", "   plus or minus", c.restBreakVarianceMinutes, NumKind.INT, "min", null, v -> c.restBreakVarianceMinutes = (long) v);
-        f.value("Now", guard == null ? "-" : guard.restStatus(System.currentTimeMillis()), t.text);
-        if (rot != c.staffCheckRotation || blocks != c.staffCheckBlocks || cage != c.staffCheckCage || hotbar != c.staffCheckHotbarMenu
-                || tp != c.staffCheckTeleport || rest != c.restCycle) {
-            c.staffCheckRotation = rot;
-            c.staffCheckBlocks = blocks;
-            c.staffCheckCage = cage;
-            c.staffCheckHotbarMenu = hotbar;
-            c.staffCheckTeleport = tp;
-            c.restCycle = rest;
-            ctx.save();
-        }
-    }
-
     // --- HUD ---------------------------------------------------------------------------------------------------------
 
-    static final List<String> LAYOUTS = List.of("Compact", "Normal", "Detailed", "Dock (full height)");
+    static final List<String> LAYOUTS = List.of("Compact", "Normal", "Detailed", "Dock (full height)", "Chips");
     static final List<String> CORNERS = List.of("Top left", "Top right", "Bottom left", "Bottom right");
     static final List<String> SIDES = List.of("Left side", "Right side");
 
@@ -483,7 +366,7 @@ final class SettingsPages {
         f.value("Used today", Format.coins(ctx.dailyUsed(System.currentTimeMillis())) + " of " + Format.coins(c.dailyLimitCoins)
                 + " (orders set up while the game was open; resets at midnight GMT)", ui.t.text);
 
-        f.section("KEYS", "Options > Controls > SkyBz. The executor keys, start/pause and the kill switch work inside menus too.");
+        f.section("KEYS", "Options > Controls > SkyBz. Start/pause and the kill switch work inside menus too; the executor keys are SkyCoord's.");
         f.note("Open this window: Right Control · Executor off: F10 · Trading: F7 · Assist: F8 · Auto: F9 · Manage Orders: O", ui.t.textDim);
         f.note("Also: " + String.join(" · ", java.util.Arrays.stream(Hotkeys.Action.values()).map(k -> k.description).toList()), ui.t.textFaint);
 

@@ -4,53 +4,40 @@ SkyBz is a Hypixel SkyBlock **Bazaar flipper**: it watches the Bazaar, scores sp
 orders and sell offers for you, in **paper-trading mode by default**. It is SkyFlip's sibling: same stack, same
 conventions, but a completely separate program.
 
+> **Part of [SkyCoord](https://github.com/Aaryan-N/SkyCoord).** The backend runs as the Bazaar engine in SkyEngine
+> (`engines/bazaar` there), the executor is SkyCoord's (`/skyexec`, F8/F9/F10) and the Discord bot is Osprey (`/bz`).
+> This repo is the SkyBz mod: overlay, HUD and tracking.
+
 > **Work in progress.** This README grows feature by feature. See [RESEARCH.md](RESEARCH.md) for the design and
 > [SOUL.md](SOUL.md) for the conventions SkyBz follows.
 
 ## Parts
 
 ```
-backend-rs/      Rust backend: Bazaar polling, history, scoring, order manager, REST + WebSocket, dashboard
 shared/          Java: protocol, models, Bazaar tax maths
-mod-core/        Java: the in-game client without Minecraft (state, executor, UI), tested headless
-minecraft-mod/   Fabric 26.3 adapter: overlay, Bazaar executor, keys, commands
-bot/             Python Discord bot: remote control, alerts, profit
-docs/            SCORING.md (how flips are scored), ORDERS.md (the order manager)
+mod-core/        Java: the in-game client without Minecraft (state, UI), tested headless
+minecraft-mod/   Fabric 26.3 adapter: overlay, HUD, keys, commands
+docs/            SCORING.md (how flips are scored), ORDERS.md (the order manager), both now in SkyCoord's engines/bazaar
 ```
 
 ## Running it
 
-Everything runs in Docker: PostgreSQL, the backend (dashboard and API on <http://127.0.0.1:8090>) and the Discord bot.
-
-```bash
-cp .env.example .env              # then fill it in: DATABASE_PASSWORD, ADMIN_TOKEN, and the bot's settings
-docker compose up -d --build      # start (or update after a code change)
-docker compose logs -f backend    # the backend's log
-docker compose down               # stop (the data stays in the pgdata volume)
-```
-
-The bot stays stopped until `DISCORD_TOKEN` and `BOT_OWNER_ID` are set. Everything listens on 127.0.0.1 only;
-Postgres is on `localhost:5433` for tools. Backup:
-`docker compose exec -T postgres pg_dump -U skybz -Fc skybz > backups/skybz.dump` (`backups/` is gitignored).
+The backend is SkyCoord's SkyEngine container (`docker compose up -d --build` in SkyCoord, settings in its `.env`;
+see its `docs/ENGINE.md`). The Bazaar engine keeps SkyBz's port and token, so the mod's `backendUrl`
+(`http://127.0.0.1:8090`) and paired token keep working. SkyEngine's dashboard is on <http://127.0.0.1:8070>.
 
 ## Development
 
 ```bash
-docker compose up -d postgres                  # only the database (localhost:5433), then run the backend yourself:
-docker compose stop backend && cd backend-rs && cargo run   # the backend (http://127.0.0.1:8090/health); reads ../.env
 ./gradlew -Pskybz.skipMod=true build           # shared + client core with tests (no Minecraft download)
 ./gradlew build                                # everything, including the mod jar
 ./gradlew spotlessApply                        # Java formatting
-cd backend-rs && cargo fmt && cargo test       # Rust formatting and tests
 ```
-
-Windows: Rust needs the Visual Studio C++ Build Tools (`winget install Microsoft.VisualStudio.2022.BuildTools`
-with the C++ workload).
 
 ## Dashboard
 
-Open <http://127.0.0.1:8090/> while the backend runs and sign in with the `ADMIN_TOKEN` from `.env` (kept in that
-browser only), plus a name for the audit log. It is built into the backend: no separate install.
+Open <http://127.0.0.1:8090/> while the Bazaar engine runs and sign in with its admin token (`BAZAAR_ADMIN_TOKEN` in
+SkyCoord's `.env`; kept in that browser only), plus a name for the audit log. It is built into the engine.
 
 | Page | What it shows |
 |---|---|
@@ -101,7 +88,6 @@ in a sidebar, which scrolls on small screens; every page scrolls and keeps its p
   reserve, commands per hour, off after N failures, the wait before a click and its ± variance in ms, the gap
   between commands and its ± in seconds (or a preset: Quick, Human, Careful, Slow), menu step and Assist timeouts,
   the Assist ping, recording menus, and the stash (pick it up automatically, at how many free slots).
-- **Safety & breaks:** staff checks and the rest cycle, with typed minutes.
 - **Strategy:** the backend's trading rules (budget, slots, batches per product, Flip Order, margins, timings,
   white/blacklist), edited and saved in game. Paper and live each keep their own.
 
@@ -117,7 +103,13 @@ in a sidebar, which scrolls on small screens; every page scrolls and keeps its p
 
 ### The HUD
 
-The default layout is the **dock**: a full-height panel on the right (or left) of the screen, since a flipping
+**Chips** (the default): one line of small status chips in a corner (live or paper and the state, today's profit,
+the daily limit, slots, the executor when it is on) plus a chip for each thing that needs you (kill switch, executor
+fault, executor off while live, no Cookie Buff, a nearly full inventory, outbid orders, stale market data), with the
+toasts under them. Everything else lives in the window. The other layouts below are still in Settings → HUD and on the
+cycle key.
+
+The **dock** layout is a full-height panel on the right (or left) of the screen, since a flipping
 client is not playing. It shows PAPER/LIVE and mode, equity and gain, today with win rate, the last hour, purse and
 coins in play, slots, bought today, the daily limit (15B by default) as a bar, warnings (kill switch, executor fault,
 live with the executor off, no Cookie Buff, stale data); open positions with buy and sell bars, standing, items
@@ -171,35 +163,37 @@ fit goes to your stash. SkyBz handles it the way the big mods do, and a bit more
 |---|---|
 | Right Control | Opens the window |
 | F7 | Trading: start / pause |
-| F8 | Executor: Assist on/off |
-| F9 | Executor: Auto (press twice within 3 s) |
-| F10 | Executor off, at once |
 | O | Opens Manage Orders |
 | (unbound) | Show/hide the HUD, HUD layout (compact / normal / detailed / dock), trading stop, kill switch (press twice), open the Bazaar, pick up the stash |
 
-The executor keys, start/pause and the kill switch also work inside menus.
+Start/pause and the kill switch also work inside menus. The executor's keys (F8, F9, F10) are SkyCoord's.
 
 | Command | Does |
 |---|---|
-| `/skybz` | Opens the window (`/skybz positions`, `market`, `watchlist`, `myorders`, `alerts`, `activity`, `executor`, `limits`, `safety`, `strategy`, `hud`, `menus`, `chat`, `settings` open that page) |
+| `/skybz` | Opens the window (`/skybz positions`, `market`, `watchlist`, `myorders`, `alerts`, `activity`, `executor`, `strategy`, `hud`, `menus`, `chat`, `settings` open that page) |
 | `/skybz status` | Mode, equity, profit today and open flips in chat |
 | `/skybz start` / `pause` / `stop` | Controls the order manager |
 | `/skybz kill confirm [reason]` | Kill switch (plain `/skybz kill` only explains) |
 | `/skybz resetkill` | Lifts the kill switch; stays stopped |
 | `/skybz token <token>` / `url <url>` | Connection settings |
 | `/skybz hud on` / `off` | The overlay |
-| `/skybz exec` | The executor's state, your limits and the backend's |
-| `/skybz exec off` / `assist` / `auto confirm` | Switches the executor (plain `auto` only explains) |
+| `/skybz exec` | The executor's state as the backend sees it (SkyCoord switches it: `/skyexec`) |
 | `/skybz exec record on` / `off` | Logs every menu and chat line to `config/skybz/menus.log` |
 | `/skybz exec maxorder <coins>` / `reserve <coins>` | Your own limits, like `5m` |
 
 Commands from the game are written to the audit log as your player name (or the Settings audit name), from
-`minecraft`. With the executor off (the default at every start) the mod sends nothing to Hypixel and never clicks.
+`minecraft`. SkyBz itself never clicks or sends anything to Hypixel but the commands you press.
 
 ## Live trading (the executor)
 
+**The executor, its limits and pacing, the staff checks and the breaks are part of SkyCoord now**
+([SkyCoord](https://github.com/Aaryan-N/SkyCoord)): SkyBz is the overlay, the HUD and the tracking, and its Executor
+page shows what the backend last heard from SkyCoord's executor. SkyCoord took over SkyBz's executor settings on its
+first start (`config/skycoord/bazaar.json`) and uses SkyBz's backend URL and token unless that file sets its own.
+What follows describes how the executor behaves, wherever it runs.
+
 Paper trading is the default and needs nothing in game. Live trading means the backend's orders are carried out in
-your Hypixel client by the mod's **executor**, which opens the Bazaar menus and clicks through them like a player
+your Hypixel client by the **executor**, which opens the Bazaar menus and clicks through them like a player
 would. **Hypixel counts this as macroing: it can get the account banned or the profile wiped.** Use it at your own
 risk, and stay at the keyboard.
 
@@ -219,14 +213,14 @@ Safety, in layers:
 
 - **It paces itself like a player** (SkyFlip AutoBuy's delays): each click, sign and command waits 650 ms ± 250 ms
   (a fresh random draw every time) counted from the moment its menu appeared, and commands are 4 s ± 2.5 s apart.
-  Type your own numbers on the Limits & pacing page, or pick a preset there.
-- **Staff checks** (SkyFlip AutoBuy's, all on): the executor switches off at once, with an alarm, when the camera
+  Set in `config/skycoord/bazaar.json`.
+- **Staff checks** (SkyCoord's, for both sides): everything switches off at once, with an alarm, when the camera
   turns without your mouse, a block appears next to you, you are caged, the hotbar slot or a menu changes without a
   key press, or you are teleported. Your own keys and mouse explain anything for 3 seconds; Hypixel's announced
-  reboot transfers ("Evacuating to Hub…") and the executor's own /privateisland do not count.
-- **Rest cycle** (off by default, Settings page): run for 240 ± 30 minutes, log out for 120 ± 20, log back in, go to
-  your island and switch the executor back on in the same mode. Being sent to the AFK lobby logs out for 5 minutes
-  the same way.
+  reboot transfers ("Evacuating to Hub…"), the executor's own /privateisland and Bazaar menus do not count. The
+  alarm names the menu that set it off.
+- **Breaks** (SkyCoord's): log out, log back in, go to your island and carry on. Being sent to the AFK lobby logs
+  out for 5 minutes the same way.
 - **The mod checks before every click**, with limits the backend cannot change: most coins per buy order (default
   5M), a purse reserve it never goes below (default 1M), and commands per hour (120). On the confirm screen it checks
   the price, amount, total and product against the command, and closes the menu if anything differs. A sell offer
@@ -236,10 +230,12 @@ Safety, in layers:
   command. When it cannot tell whether something happened (no "Setup!" message after the click, say), it answers
   *unknown* and the backend **settles it from Manage Orders** at the next read instead of stopping. The same goes
   for a command unanswered for 2 minutes, a relaunched game or a restarted backend. Orders you cancelled or claimed
-  by hand, and items you sold or moved, are noticed at two reads in a row and closed as handled in game.
+  by hand, and items you sold or moved, are noticed at two reads in a row and closed as handled in game. Items sold
+  by hand while your stash holds anything are not noticed: close that one flip with
+  `POST /api/v1/flips/{id}/forget`, which leaves the others running.
 - **Liquidate** (window, dashboard, Discord, `/skybz liquidate`): buys nothing more, sells everything at the best
   price above break-even, collects it, and stops by itself once Manage Orders is empty.
-- **Bazaar Flipper:** set `BAZAAR_FLIPPER_LEVEL` (0 to 2) in `.env` for your account upgrade: it sets the tax rate
+- **Bazaar Flipper:** set `BAZAAR_BAZAAR_FLIPPER_LEVEL` (0 to 2) in SkyCoord's `.env` for your account upgrade: it sets the tax rate
   and the order slots (14, 21 or 28).
 - **Live has its own, smaller risk limits**, used instead of the paper ones while live. Defaults for a fresh
   install: 20M budget, 4M per product, 6 order slots, one new batch per market update, 2 batches per product,
@@ -253,8 +249,8 @@ Safety, in layers:
   executor stops with a fault instead of clicking through it. Close it, check Manage Orders, then Resume.
 - **Switching needs a clean slate:** SkyBz stopped, no flips open, the database on, and the executor connected in
   SkyBlock in Assist or Auto. Live never starts by itself, also not after a restart.
-- **F10** (rebindable, works inside menus) switches the executor off at once. Its journal is in
-  `config/skybz/executor-journal.jsonl`.
+- **F10** (rebindable, works inside menus) switches the executor off at once; `/skyexec auto|assist|off` too. Its
+  journal is in `config/skycoord/bazaar/`.
 
 Executor modes: **Off** (default at every game start); **Assist**: it opens the menus and types the amount and price,
 and *you* click the final confirm of every new order and instant sell (claims, cancels and reading orders are
@@ -263,48 +259,28 @@ automatic); **Auto**: it clicks those too.
 **Before trusting it.** The menu titles, button names and chat messages it looks for are written from memory of
 Hypixel's Bazaar and have not been checked in game yet. First turn on `/skybz exec record on`, open the Bazaar by hand
 (a product, Create Buy Order through to the confirm screen and back out, Manage Orders), then compare
-`config/skybz/menus.log` with `mod-core/src/main/java/dev/skybz/client/exec/BazaarText.java`, where all of those words
-live. Then run in **Assist** with the conservative limits for a while before **Auto**.
+`config/skybz/menus.log` with SkyCoord's `bazaar/core/src/main/java/dev/skycoord/bazaar/BazaarText.java`, where all of
+those words live. Then run in **Assist** with the conservative limits for a while before **Auto**.
 
 Steps: start the backend; in game `/skybz exec assist`; on the dashboard (or the window's Executor page, or Go live
-under the Discord `/status`) **Go live**; then **Start**.
+under Osprey's `/bz status`) **Go live**; then **Start**.
 
 ## Discord bot
 
-The bot is SkyBz's remote control. It answers **only you** (`BOT_OWNER_ID`) and anyone on `BOT_ALLOWED_USER_IDS`;
-everyone else is refused and logged. Every change goes through the backend, which writes it to the audit log with
-your Discord name. Replies are only visible to you.
-
-### Setup
-
-1. Create an application at <https://discord.com/developers/applications>, add a bot, and copy its token.
-2. Invite it with the `bot` and `applications.commands` scopes and the Send Messages and Embed Links permissions.
-3. In `.env`: `DISCORD_TOKEN`, `BOT_OWNER_ID` (your user id: Discord settings → Advanced → Developer Mode, then
-   right-click your name → Copy User ID), optionally `BOT_ALLOWED_USER_IDS` and `BOT_NAME`. The bot shares the
-   backend's `ADMIN_TOKEN`.
-4. Run it next to the backend:
-
-```bash
-cd bot
-python -m venv .venv && .venv/Scripts/pip install -r requirements.txt   # .venv/bin/pip on Linux/macOS
-set -a; . ../.env; set +a; .venv/Scripts/python -m skybz_bot
-```
-
-Without a token or owner id the bot prints why and exits.
-
-### Commands
-
-Seven commands, each opening a menu of buttons, selects and short forms (all private to you):
+SkyBz's remote control is Osprey's `/bz` group (SkyCoord's `bot/`, set up through SkyCoord's `.env`). It answers
+**only you** (`OSPREY_OWNER_ID`) and anyone on `OSPREY_ALLOWED_USER_IDS`; everyone else is refused and logged. Every
+change goes through the engine, which writes it to the audit log with your Discord name. Replies are only visible to
+you.
 
 | Command | What it opens |
 |---|---|
-| `/status` | The dashboard: mode, slots, equity, profit today, market age, the executor and its free slots. Buttons: Start / Pause / Stop / **Kill** / Refresh, Go live / Back to paper (going live asks to confirm), Reset kill switch, Resume executor (after checking Manage Orders). An "Open a page…" menu reaches every other page |
-| `/market [product] [count]` | The best flips (prices, margin, profit/hour, cycle, risk flags) with a product picker and an "Any product…" search; with a product (autocompletes), its order book, history, full breakdown and warnings |
-| `/orders` | Open flips and their orders; "Stop buying on…" (what it bought is still sold); History and Profit buttons |
-| `/settings` | Every risk setting: pick one, type the value in a form (raising the budget, caps or order count asks to confirm); Blacklist and Whitelist buttons open lists with Add…, Remove… and Clear |
-| `/feed` | In a server: the feed channel (pick one), Feed off, which events are posted, the big-flip threshold and digest hour. In DMs: which alerts come to your DMs. DM alerts on/off in both |
-| `/diagnostic` | Backend version, uptime, database, market poller timings and errors; the audit log (who changed what, from where, including refused attempts) |
-| `/kill [reason]` | **Kill switch** (asks to confirm): cancel every order and block trading until reset. Kept as its own command so it is one step away |
+| `/bz status` | The dashboard: mode, slots, equity, profit today, market age, the executor and its free slots. Buttons: Start / Pause / Stop / **Kill** / Refresh, Go live / Back to paper (going live asks to confirm), Reset kill switch, Resume executor (after checking Manage Orders). An "Open a page…" menu reaches every other page |
+| `/bz market [product] [count]` | The best flips (prices, margin, profit/hour, cycle, risk flags) with a product picker and an "Any product…" search; with a product (autocompletes), its order book, history, full breakdown and warnings |
+| `/bz orders` | Open flips and their orders; "Stop buying on…" (what it bought is still sold); History and Profit buttons |
+| `/bz settings` | Every risk setting: pick one, type the value in a form (raising the budget, caps or order count asks to confirm); Blacklist and Whitelist buttons open lists with Add…, Remove… and Clear |
+| `/bz feed` | In a server: the feed channel, which events are posted, the big-flip threshold and digest hour. In DMs: which alerts come to your DMs |
+| `/bz diagnostic` | Engine version, uptime, database, market poller timings and errors; the audit log |
+| `/bz kill [reason]` | **Kill switch** (asks to confirm): cancel every order and block trading until reset |
 
 ## Staying safe
 

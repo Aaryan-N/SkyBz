@@ -16,7 +16,7 @@ import java.nio.file.StandardCopyOption;
 public final class ClientConfig {
     public static final String DEFAULT_URL = "http://127.0.0.1:8090";
     /** Bumped when a default changes for existing players (see {@link #normalized}). */
-    public static final int VERSION = 2;
+    public static final int VERSION = 3;
 
     /** The settings version this file was last saved with. */
     public int configVersion = 0;
@@ -39,7 +39,7 @@ public final class ClientConfig {
 
     // HUD.
     /** 0 compact, 1 normal, 2 detailed, 3 dock (a full-height panel down one side of the screen). */
-    public int hudLayout = 3;
+    public int hudLayout = 4;
     /** The dock's width in percent of the screen. */
     public int hudDockWidth = 28;
     /** Dock on both sides: account and positions on one, everything else on the other. */
@@ -84,8 +84,8 @@ public final class ClientConfig {
     /** Your Bazaar tax in percent: 1.25, 1.125 or 1 with the Bazaar Flipper upgrades. */
     public double taxPercent = 1.25;
 
-    // The in-game executor's own limits. The backend cannot change these: they are checked in the game before
-    // anything is clicked, whatever the backend asks for.
+    // The executor's limits as SkyBz kept them before the executor moved into SkyCoord. Unused here now: SkyCoord
+    // copies them into config/skycoord/bazaar.json on its first start, so they stay in this file for that.
     /** Most coins one buy order may cost. */
     public double execMaxOrderCoins = 5_000_000;
     /** Never place a buy order that would leave less than this in the purse. */
@@ -101,25 +101,6 @@ public final class ClientConfig {
     /** Pause between two commands (base +/- variance, in ms), like a player deciding what to do next. */
     public int execCommandDelayMs = 4_000;
     public int execCommandDelayVarianceMs = 2_500;
-    /**
-     * Staff macro checks (SkyFlip AutoBuy's): the executor stops the moment one is seen. A camera turn without the
-     * mouse, a block placed next to you, a cage, a hotbar slot change or menu opened without a key press, a teleport.
-     * All on by default.
-     */
-    public boolean staffCheckRotation = true;
-    public boolean staffCheckBlocks = true;
-    public boolean staffCheckCage = true;
-    public boolean staffCheckHotbarMenu = true;
-    public boolean staffCheckTeleport = true;
-    /**
-     * Breaks like a player's (SkyFlip AutoBuy's rest cycle): run for restFlipMinutes +/- variance, log out for
-     * restBreakMinutes +/- variance, log back in, go to the island and switch the executor back on. Off by default.
-     */
-    public boolean restCycle = false;
-    public long restFlipMinutes = 240;
-    public long restFlipVarianceMinutes = 30;
-    public long restBreakMinutes = 120;
-    public long restBreakVarianceMinutes = 20;
     /** How long one menu step may take before the command gives up, in seconds. */
     public int execStepTimeoutSeconds = 6;
     /** In Assist, how long to wait for you to click the final confirm, in seconds. */
@@ -132,8 +113,6 @@ public final class ClientConfig {
     public int execStashMinFreeSlots = 4;
     /** Ping when Assist is waiting for your confirm click. */
     public boolean execAssistSound = true;
-    /** Only work while no other menu is open (never take over a menu you opened). */
-    public boolean execOnlyWhenIdle = true;
 
     // Chat.
     /** Hide the Bazaar's passing messages ("[Bazaar] Submitting buy order...", "Claiming order...", ...). */
@@ -209,8 +188,12 @@ public final class ClientConfig {
             hudLayout = 3;
             configVersion = 2;
         }
+        if (configVersion < 3) {
+            // Version 3 brought the chips (SkyFlip's way: a line of status chips and toasts, the details in the window).
+            hudLayout = 4;
+        }
         configVersion = VERSION;
-        hudLayout = Math.max(0, Math.min(3, hudLayout));
+        hudLayout = Math.max(0, Math.min(4, hudLayout));
         hudDockWidth = Math.max(18, Math.min(45, hudDockWidth));
         hudOpacity = Math.max(0, Math.min(100, hudOpacity));
         windowOpacity = Math.max(20, Math.min(100, windowOpacity));
@@ -241,10 +224,6 @@ public final class ClientConfig {
         execCommandDelayVarianceMs = Math.max(0, Math.min(execCommandDelayMs, execCommandDelayVarianceMs));
         // A step must outlast its own wait.
         execStepTimeoutSeconds = Math.max(Math.max(2, (execClickDelayMs + execClickDelayVarianceMs) / 1000 + 4), Math.min(60, execStepTimeoutSeconds));
-        restFlipMinutes = Math.max(10, Math.min(1440, restFlipMinutes));
-        restFlipVarianceMinutes = Math.max(0, Math.min(restFlipMinutes - 10, restFlipVarianceMinutes));
-        restBreakMinutes = Math.max(5, Math.min(1440, restBreakMinutes));
-        restBreakVarianceMinutes = Math.max(0, Math.min(restBreakMinutes - 5, restBreakVarianceMinutes));
         execAssistTimeoutSeconds = Math.max(10, Math.min(600, execAssistTimeoutSeconds));
         execStopAfterFailures = Math.max(0, Math.min(50, execStopAfterFailures));
         theme = theme == null ? "Midnight" : theme;

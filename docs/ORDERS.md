@@ -1,6 +1,6 @@
 # The order manager
 
-Code: `backend-rs/src/orders/`. The decisions (`manager.rs`) are pure and unit-tested; `engine.rs` runs them on
+Code (in SkyCoord): `engines/bazaar/src/orders/`. The decisions (`manager.rs`) are pure and unit-tested; `engine.rs` runs them on
 every market update (~20 s) and saves the results; `paper.rs` is the simulated exchange and `live.rs` hands
 actions to the in-game executor.
 
@@ -37,8 +37,10 @@ pays after tax. A flip is one batch of that position.
    more than `maxRisk`. Quantity is the scorer's quantity, cut to `maxOrderItems`, what is left of the per-product
    cap, the remaining budget, the purse and the daily cap. Orders under `minOrderCoins` are skipped.
 2. **Buying.** Outbid → re-bid one tick above the best buy order that isn't ours, if the margin still clears
-   `minMargin`, no more than once per `repriceIntervalSeconds` (and `maxReprices` times, if not 0: by default there
-   is no cap). A re-bid cancels the order and places a new one, so Hypixel hands over what the old one bought:
+   `minMargin` and at least `rebidMarginShare` of the margin the flip opened with, no more than once per
+   `repriceIntervalSeconds` and `maxReprices` times (0: no cap), and only while the daily cap has room for the new
+   order. A re-bid cancels the order and places a new one for what is left, which Hypixel counts against the daily
+   limit again (and so does SkyBz). Hypixel also hands over what the old one bought:
    those items are listed at once, while the new buy order keeps going. The buy order is cancelled when it is older
    than `maxBuyHours`, when the operator cancels the flip, or when risk rises above `maxRisk` before anything is
    bought.
@@ -54,7 +56,7 @@ pays after tax. A flip is one batch of that position.
    what fitted is listed. With 0 free slots reported, buy claims wait (and the mod refuses them anyway). What
    overflows to the stash is picked up by the mod between commands (`/pickupstash`) once enough slots are free.
 5. **Selling.** One tick below the best sell offer that isn't ours (our other batches don't count), capped at
-   Hypixel's 1B per offer, never below break-even. Undercut → re-list lower, to break-even at most; after
+   Hypixel's 1B per offer, never below break-even. Undercut → re-list lower (no cap on re-lists, but each counts against the daily cap and needs room in it), to break-even at most; after
    `maxSellHours`, down to the stop-loss price.
 6. **Stop-loss.** If the best price we could list at, after tax, is more than `stopLossPct` below what we paid,
    the sell offer is cancelled and the items are sold instantly into the buy orders.
@@ -76,12 +78,14 @@ pays after tax. A flip is one batch of that position.
 | `stopLossPct` | 10 % | |
 | `lossCooldownMinutes` / `productCooldownMinutes` | 60 / 5 | |
 | `maxBuyHours` / `maxSellHours` | 6 / 24 | |
-| `repriceIntervalSeconds` / `maxReprices` | 20 / 0 | 0 re-bids means no cap |
+| `repriceIntervalSeconds` / `maxReprices` | 20 / 10 | live: 60 / 20; caps re-bids only (sell offers are re-listed as often as needed); 0 means no cap |
+| `rebidMarginShare` | 70 % | re-bid only while the margin keeps this share of the opening margin; 0: off |
 | `useFlipOrder` | on | Flip Order on filled buy orders instead of claiming |
 | `maxPerProduct` | 2 | batches open at once in one product |
 | `maxOrderItems` | 71,680 | largest buy order (live: 4,480, two inventories' worth) |
 | `maxNewPerUpdate` | 2 | |
-| `dailyBuyCap` | 15B | Hypixel's daily limit, reset 00:00 GMT |
+| `dailyBuyCap` | 15B | coins set up in buy orders **and sell offers** per UTC day, re-bids and re-lists included (Hypixel's limit, reset 00:00 GMT; one order counts at most 1B; Flip Order and instant sells don't count). Paper and live count apart, and the count is saved, so a restart keeps it |
+| `sellReserveShare` | 15 % | share of `dailyBuyCap` kept for sell offers: buying (new orders and re-bids) stops when only this much is left, so what was bought can still be listed and re-listed. Reaching it switches to `liquidate` (what is left of every buy order is cancelled, everything bought is sold), and the next UTC day starts buying again by itself (not after a restart: live mode always waits for Start). A sell offer is listed or re-listed only while the cap has room for it |
 
 Invalid values are refused with the reasons.
 
@@ -116,17 +120,26 @@ faulted, the engine decides nothing (prices move; nothing could be carried out).
   there for fewer items was placed for that many; the rest goes back to held), one that is not was not; a re-bid at
   the new price worked, at the old price did not, at neither was cancelled. Nothing waits for `resumeExecutor`.
 - **Handled by hand.** One of ours missing from Manage Orders at two reads in a row was cancelled or claimed by hand.
-  A claim of an order already gone counts as claimed. Held items missing from the inventory at two reads in a row
+  A claim of an order already gone counts as claimed, and a re-bid or cancel of one already gone takes it off the
+  books. Held items missing from the inventory at two reads in a row
   (not while the stash holds anything) were sold or moved by hand and are written off; a sell offer for them that
   SkyBz did not know of is taken over first. A listing refused twice with none of the item in the inventory and an
   empty stash is written off the same way.
+  While the stash holds anything, items sold by hand are not noticed: close that flip with
+  `POST /api/v1/flips/{id}/forget` (or every flip with `clearOpen`).
 - **Listing.** A sell offer lists every one of the item in the inventory: with fewer than asked it lists those and
-  holds the rest; two batches of one product holding items are merged into the older one first. Refusals because
+  holds the rest; with more, the flip's own held items join the offer (a re-list after a re-bid claimed some), and
+  only items beyond those are refused. Two batches of one product holding items are merged into the older one first.
+  While a flip is still buying it has one sell offer at most. Refusals because
   the items are in the stash, or because every order slot is taken ("You reached your maximum of 21 Bazaar orders"),
   wait a minute without counting towards the three refusals that give up.
 - **Slots** in use count live orders and filled ones not yet collected, and never fall below the number of orders
-  Manage Orders showed at the last read (orders SkyBz does not know of included). A sell offer is not re-priced
-  unless its items would fit back in the inventory.
+  Manage Orders showed at the last read (orders SkyBz does not know of included). A new flip needs two free slots
+  (its buy order, then a sell offer beside it), and each flip still buying with no sell offer yet keeps one in
+  reserve, so `maxOpenOrders` is not overrun later. A sell offer is not re-priced unless its items would fit back
+  in the inventory.
+- **Never bought:** essences (`ESSENCE_*`, they go to the essence balance) and shards (`SHARD_*`, they go to the
+  Hunting Box): neither lands in the inventory, so neither could be listed.
 - **Sizing.** The scanner sizes each opportunity to `perItemCap`, so the per-product limit is the order size.
 - **Game sessions.** Each game launch is a new session: the backend reads Manage Orders and the inventory to catch
   up, and equity is counted from that point (purse + coins in orders + inventory value).
@@ -151,6 +164,7 @@ Executor API (admin token): `POST /api/v1/executor/heartbeat`, `GET /api/v1/exec
 | `GET /api/v1/orders/history?limit=` | closed flips, newest first |
 | `GET /api/v1/market/book` | compact top of the book for every product (two levels a side, flow per hour, names), for the mod's overlays |
 | `POST /api/v1/flips/{id}/cancel` | stop buying on one flip; what it bought is still sold |
+| `POST /api/v1/flips/{id}/forget` | close one flip handled in game (cancelled, claimed or sold by hand) without touching the game; any mode, nothing counted as sold, its queued commands dropped |
 | `POST /api/v1/control` | see Controls |
 | `GET`/`PUT /api/v1/config/risk` | risk settings |
 | `GET /api/v1/profit` | realized profit for the day, week, month and all time, daily totals, and 7 days of equity snapshots (every 5 min) |

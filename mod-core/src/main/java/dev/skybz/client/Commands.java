@@ -21,10 +21,10 @@ public final class Commands {
             "/skybz token <token> - the backend's ADMIN_TOKEN",
             "/skybz url <url> - where the backend runs (default " + dev.skybz.client.config.ClientConfig.DEFAULT_URL + ")",
             "/skybz hud on | off - the on-screen overlay",
-            "/skybz exec [off | assist | auto confirm] - the in-game executor (live trading)",
+            "/skybz exec - the executor as the engine sees it (SkyCoord runs it: /skyexec)",
             "/skybz exec record on | off - log Bazaar menus to config/skybz/menus.log",
             "/skybz exec maxorder | reserve <coins> - your own limits (the backend can't raise them)",
-            "Press the executor stop key (F10) to switch it off at once.");
+            "The executor's stop key (F10, SkyCoord) switches it off at once.");
 
     private final ClientContext ctx;
 
@@ -99,68 +99,15 @@ public final class Commands {
     }
 
     private List<String> exec(String a) {
-        var x = ctx.executor;
+        var x = ExecView.of(ctx.client.orders);
         if (x == null) {
-            return List.of("The executor is not available here.");
+            return List.of("The engine has not heard from the executor. SkyCoord runs it: /skyexec auto, or F9.");
         }
-        String[] w = a.toLowerCase(Locale.ROOT).split("\\s+");
-        var c = ctx.config;
-        switch (w[0]) {
-            case "" -> {
-                var link = ctx.link;
-                var st = link == null ? null : link.status;
-                List<String> out = new ArrayList<>();
-                out.add("Executor: " + x.mode() + " - " + x.activity());
-                out.add("Backend: " + (st == null ? "not reachable" : Boolean.TRUE.equals(st.live()) ? "LIVE" : "paper (sends nothing)")
-                        + (st != null && st.fault() != null ? " - FAULT: " + st.fault() : ""));
-                out.add(String.format(Locale.ROOT, "Your limits: %s per order, keep %s in the purse, %d commands an hour",
-                        Format.coins(c.execMaxOrderCoins), Format.coins(c.execPurseReserve), c.execMaxCommandsPerHour));
-                out.add("Recording menus: " + (x.journal().recording() ? "on" : "off"));
-                return out;
-            }
-            case "off" -> {
-                x.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.OFF);
-                return List.of("Executor off.");
-            }
-            case "assist" -> {
-                x.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.ASSIST);
-                return List.of("Executor on, ASSIST: it opens the menus and fills them in; you click every final confirm.",
-                        "Hypixel counts this kind of automation as macroing. Stay at the keyboard.");
-            }
-            case "auto" -> {
-                if (w.length < 2 || !w[1].equals("confirm")) {
-                    return List.of("AUTO clicks the final confirm itself, with real coins. Try ASSIST first.",
-                            "Hypixel counts this as macroing (ban or wipe risk). Type /skybz exec auto confirm to turn it on.");
-                }
-                x.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.AUTO);
-                return List.of("Executor on, AUTO. Press F10 or /skybz exec off to stop it.");
-            }
-            case "record" -> {
-                boolean on = w.length < 2 ? !x.journal().recording() : w[1].equals("on");
-                x.journal().setRecording(on);
-                return List.of("Recording menus " + (on ? "on: open the Bazaar menus by hand, then check config/skybz/menus.log." : "off."));
-            }
-            case "maxorder", "reserve" -> {
-                if (w.length < 2) {
-                    return List.of("Give an amount, like 5m or 500k.");
-                }
-                Double v = Format.parseCoins(w[1]);
-                if (v == null || v < 0) {
-                    return List.of("Not an amount: " + w[1]);
-                }
-                if (w[0].equals("maxorder")) {
-                    c.execMaxOrderCoins = v;
-                } else {
-                    c.execPurseReserve = v;
-                }
-                c.normalized();
-                ctx.save();
-                return List.of((w[0].equals("maxorder") ? "Most per order: " : "Purse reserve: ") + Format.coins(w[0].equals("maxorder") ? c.execMaxOrderCoins : c.execPurseReserve));
-            }
-            default -> {
-                return List.of("Try /skybz exec, /skybz exec off | assist | auto confirm, /skybz exec record on | off.");
-            }
-        }
+        List<String> out = new ArrayList<>();
+        out.add("Executor (SkyCoord): " + x.mode() + " - " + x.activity());
+        out.add("Engine: " + (Boolean.TRUE.equals(x.live()) ? "LIVE" : "paper (sends nothing)") + (x.fault() != null ? " - FAULT: " + x.fault() : ""));
+        out.add("Switch it with /skyexec [auto | assist | off] or F8/F9/F10; settings in config/skycoord/bazaar.json.");
+        return out;
     }
 
     private List<String> send(String action, String reason) {

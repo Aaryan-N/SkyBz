@@ -96,56 +96,10 @@ class UiPreviewTest {
         }
     }
 
-    /** A game standing in SkyBlock with no menu open. */
-    static final class IdleGame implements dev.skybz.client.exec.GamePort {
-        public boolean ready() {
-            return true;
-        }
-
-        public Menu menu() {
-            return null;
-        }
-
-        public boolean clickSlot(Menu expected, int index) {
-            return false;
-        }
-
-        public boolean writeSign(String text) {
-            return false;
-        }
-
-        public void closeMenu() {}
-
-        public void sendCommand(String command) {}
-
-        public Double purse() {
-            return 48_250_000.0;
-        }
-
-        public Boolean boosterCookie() {
-            return true;
-        }
-
-        public boolean onSkyBlock() {
-            return true;
-        }
-
-        public int inventoryCount(String productId, String name) {
-            return 0;
-        }
-
-        public String playerName() {
-            return "Steve";
-        }
-    }
-
     @Test
     void executorPageDraws() throws Exception {
         ClientContext ctx = connected("secret-token");
-        var x = new dev.skybz.client.exec.BazaarExecutor(new IdleGame(), ctx::guards, s -> {}, dev.skybz.client.exec.Journal.none(), new java.util.Random(1));
-        x.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.ASSIST);
-        x.tick(System.currentTimeMillis());
-        ctx.executor = x;
+        // The executor runs in SkyCoord: this page shows what the engine last heard from it.
         SkyBzUi ui = new SkyBzUi(ctx);
         ui.open("executor");
         Java2DCanvas c = new Java2DCanvas(W, H, 2);
@@ -179,6 +133,7 @@ class UiPreviewTest {
         ctx.client.newNotices.add(new Api.Notice(10, now, "stopLoss", "WHEAT", "F2", -45_000.0, "Stop-loss"));
         ctx.tick(now);
         assertThat(ctx.toasts()).hasSize(2);
+        ctx.config.hudLayout = 3;
         Hud hud = new Hud(ctx);
         for (int corner = 0; corner < 4; corner++) {
             ctx.config.hudCorner = corner;
@@ -207,5 +162,22 @@ class UiPreviewTest {
         Java2DCanvas menu = new Java2DCanvas(W, H, 2);
         hud.render(menu, now, true);
         assertThat(hud.replacesScoreboard()).isFalse();
+    }
+
+    @Test
+    void chipsAreTheDefaultHud() throws Exception {
+        ClientContext ctx = connected("secret-token");
+        assertThat(ctx.config.hudLayout).isEqualTo(4);
+        long now = System.currentTimeMillis();
+        ctx.client.newNotices.add(new Api.Notice(9, now, "sold", "ENCHANTED_GOLD", "F1", 812_345.0, "Flipped"));
+        ctx.tick(now);
+        Hud hud = new Hud(ctx);
+        for (int corner : new int[] {0, 1}) {
+            ctx.config.hudCorner = corner;
+            Java2DCanvas c = new Java2DCanvas(W, H, 2);
+            hud.render(c, now);
+            assertThat(c.drawCalls).isGreaterThan(5);
+            save(c, "hud-chips-" + corner);
+        }
     }
 }

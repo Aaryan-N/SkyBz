@@ -369,7 +369,7 @@ public final class BazaarOverlay {
     List<Line> build(long now) {
         lines.clear();
         if (ui.t == null) {
-            ui.t = Theme.of(ctx.config.theme, false, false);
+            ui.t = ctx.theme();
         }
         Theme t = ui.t;
         switch (kind) {
@@ -400,7 +400,7 @@ public final class BazaarOverlay {
         text("Ctrl+Shift+click an item: price history on " + ctx.config.linkSite, t.textFaint);
         Api.Orders o = ctx.client.orders;
         String mode = o == null ? "offline" : o.manager().control().label() + (o.manager().control().dryRun() ? " · paper" : " · LIVE");
-        var x = ctx.executor;
+        var x = dev.skybz.client.ExecView.of(ctx.client.orders);
         String exec = x == null ? "" : " · exec " + x.mode().name().toLowerCase(Locale.ROOT);
         long age = book().lastUpdated == 0 ? -1 : now - book().lastUpdated;
         text(mode + exec + (age < 0 ? " · no market data" : " · data " + Format.duration(Math.max(0, age)) + " old"), t.textFaint);
@@ -616,7 +616,7 @@ public final class BazaarOverlay {
             return;
         }
         FlipMath.Quote q = FlipMath.quote(p, tax());
-        var x = ctx.executor;
+        var x = dev.skybz.client.ExecView.of(ctx.client.orders);
         Double purse = x == null ? null : x.purse;
         if (q != null) {
             kv("Buy order at", Format.price(q.buyAt()), t.text);
@@ -694,10 +694,10 @@ public final class BazaarOverlay {
         Double unit = null;
         Long amount = null;
         for (BazaarMenu.Slot s : slots) {
-            Double u = dev.skybz.client.exec.BazaarText.pricePerUnit(s.lore());
+            Double u = dev.skybz.client.bazaar.BazaarText.pricePerUnit(s.lore());
             if (u != null) {
                 unit = u;
-                amount = dev.skybz.client.exec.BazaarText.amount(s.lore());
+                amount = dev.skybz.client.bazaar.BazaarText.amount(s.lore());
                 if (productName == null || book().byName(productName) == null) {
                     productName = s.name();
                 }
@@ -771,7 +771,7 @@ public final class BazaarOverlay {
         if (!active() || !ctx.config.overlayPanel) {
             return;
         }
-        ui.begin(c, Theme.of(ctx.config.theme, false, false), -1, -1, now);
+        ui.begin(c, ctx.theme(), -1, -1, now);
         try {
             List<Line> list = build(now);
             if (list.isEmpty()) {
