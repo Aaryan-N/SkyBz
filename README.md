@@ -12,8 +12,8 @@ conventions, but a completely separate program.
 ```
 backend-rs/      Rust backend: Bazaar polling, history, scoring, order manager, REST + WebSocket, dashboard
 shared/          Java: protocol, models, Bazaar tax maths
-mod-core/        Java: the in-game client without Minecraft (state, executor, UI), tested headless
-minecraft-mod/   Fabric 26.3 adapter: overlay, Bazaar executor, keys, commands
+mod-core/        Java: the in-game client without Minecraft (state, UI), tested headless
+minecraft-mod/   Fabric 26.3 adapter: overlay, HUD, keys, commands
 bot/             Python Discord bot: remote control, alerts, profit
 docs/            SCORING.md (how flips are scored), ORDERS.md (the order manager)
 ```
@@ -101,7 +101,6 @@ in a sidebar, which scrolls on small screens; every page scrolls and keeps its p
   reserve, commands per hour, off after N failures, the wait before a click and its ± variance in ms, the gap
   between commands and its ± in seconds (or a preset: Quick, Human, Careful, Slow), menu step and Assist timeouts,
   the Assist ping, recording menus, and the stash (pick it up automatically, at how many free slots).
-- **Safety & breaks:** staff checks and the rest cycle, with typed minutes.
 - **Strategy:** the backend's trading rules (budget, slots, batches per product, Flip Order, margins, timings,
   white/blacklist), edited and saved in game. Paper and live each keep their own.
 
@@ -171,35 +170,37 @@ fit goes to your stash. SkyBz handles it the way the big mods do, and a bit more
 |---|---|
 | Right Control | Opens the window |
 | F7 | Trading: start / pause |
-| F8 | Executor: Assist on/off |
-| F9 | Executor: Auto |
-| F10 | Executor off, at once |
 | O | Opens Manage Orders |
 | (unbound) | Show/hide the HUD, HUD layout (compact / normal / detailed / dock), trading stop, kill switch (press twice), open the Bazaar, pick up the stash |
 
-The executor keys, start/pause and the kill switch also work inside menus.
+Start/pause and the kill switch also work inside menus. The executor's keys (F8, F9, F10) are SkyCoord's.
 
 | Command | Does |
 |---|---|
-| `/skybz` | Opens the window (`/skybz positions`, `market`, `watchlist`, `myorders`, `alerts`, `activity`, `executor`, `limits`, `safety`, `strategy`, `hud`, `menus`, `chat`, `settings` open that page) |
+| `/skybz` | Opens the window (`/skybz positions`, `market`, `watchlist`, `myorders`, `alerts`, `activity`, `executor`, `strategy`, `hud`, `menus`, `chat`, `settings` open that page) |
 | `/skybz status` | Mode, equity, profit today and open flips in chat |
 | `/skybz start` / `pause` / `stop` | Controls the order manager |
 | `/skybz kill confirm [reason]` | Kill switch (plain `/skybz kill` only explains) |
 | `/skybz resetkill` | Lifts the kill switch; stays stopped |
 | `/skybz token <token>` / `url <url>` | Connection settings |
 | `/skybz hud on` / `off` | The overlay |
-| `/skybz exec` | The executor's state, your limits and the backend's |
-| `/skybz exec off` / `assist` / `auto` | Switches the executor |
+| `/skybz exec` | The executor's state as the backend sees it (SkyCoord switches it: `/skyexec`) |
 | `/skybz exec record on` / `off` | Logs every menu and chat line to `config/skybz/menus.log` |
 | `/skybz exec maxorder <coins>` / `reserve <coins>` | Your own limits, like `5m` |
 
 Commands from the game are written to the audit log as your player name (or the Settings audit name), from
-`minecraft`. With the executor off (the default at every start) the mod sends nothing to Hypixel and never clicks.
+`minecraft`. SkyBz itself never clicks or sends anything to Hypixel but the commands you press.
 
 ## Live trading (the executor)
 
+**The executor, its limits and pacing, the staff checks and the breaks are part of SkyCoord now**
+([SkyCoord](https://github.com/Aaryan-N/SkyCoord)): SkyBz is the overlay, the HUD and the tracking, and its Executor
+page shows what the backend last heard from SkyCoord's executor. SkyCoord took over SkyBz's executor settings on its
+first start (`config/skycoord/bazaar.json`) and uses SkyBz's backend URL and token unless that file sets its own.
+What follows describes how the executor behaves, wherever it runs.
+
 Paper trading is the default and needs nothing in game. Live trading means the backend's orders are carried out in
-your Hypixel client by the mod's **executor**, which opens the Bazaar menus and clicks through them like a player
+your Hypixel client by the **executor**, which opens the Bazaar menus and clicks through them like a player
 would. **Hypixel counts this as macroing: it can get the account banned or the profile wiped.** Use it at your own
 risk, and stay at the keyboard.
 
@@ -219,15 +220,14 @@ Safety, in layers:
 
 - **It paces itself like a player** (SkyFlip AutoBuy's delays): each click, sign and command waits 650 ms ± 250 ms
   (a fresh random draw every time) counted from the moment its menu appeared, and commands are 4 s ± 2.5 s apart.
-  Type your own numbers on the Limits & pacing page, or pick a preset there.
-- **Staff checks** (SkyFlip AutoBuy's, all on): the executor switches off at once, with an alarm, when the camera
+  Set in `config/skycoord/bazaar.json`.
+- **Staff checks** (SkyCoord's, for both sides): everything switches off at once, with an alarm, when the camera
   turns without your mouse, a block appears next to you, you are caged, the hotbar slot or a menu changes without a
   key press, or you are teleported. Your own keys and mouse explain anything for 3 seconds; Hypixel's announced
   reboot transfers ("Evacuating to Hub…"), the executor's own /privateisland and Bazaar menus do not count. The
   alarm names the menu that set it off.
-- **Rest cycle** (off by default, Settings page): run for 240 ± 30 minutes, log out for 120 ± 20, log back in, go to
-  your island and switch the executor back on in the same mode. Being sent to the AFK lobby logs out for 5 minutes
-  the same way.
+- **Breaks** (SkyCoord's): log out, log back in, go to your island and carry on. Being sent to the AFK lobby logs
+  out for 5 minutes the same way.
 - **The mod checks before every click**, with limits the backend cannot change: most coins per buy order (default
   5M), a purse reserve it never goes below (default 1M), and commands per hour (120). On the confirm screen it checks
   the price, amount, total and product against the command, and closes the menu if anything differs. A sell offer
@@ -256,8 +256,8 @@ Safety, in layers:
   executor stops with a fault instead of clicking through it. Close it, check Manage Orders, then Resume.
 - **Switching needs a clean slate:** SkyBz stopped, no flips open, the database on, and the executor connected in
   SkyBlock in Assist or Auto. Live never starts by itself, also not after a restart.
-- **F10** (rebindable, works inside menus) switches the executor off at once. Its journal is in
-  `config/skybz/executor-journal.jsonl`.
+- **F10** (rebindable, works inside menus) switches the executor off at once; `/skyexec auto|assist|off` too. Its
+  journal is in `config/skycoord/bazaar/`.
 
 Executor modes: **Off** (default at every game start); **Assist**: it opens the menus and types the amount and price,
 and *you* click the final confirm of every new order and instant sell (claims, cancels and reading orders are

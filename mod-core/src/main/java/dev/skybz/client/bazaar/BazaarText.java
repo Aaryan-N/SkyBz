@@ -1,4 +1,4 @@
-package dev.skybz.client.exec;
+package dev.skybz.client.bazaar;
 
 import java.util.List;
 import java.util.Locale;

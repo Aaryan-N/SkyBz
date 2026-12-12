@@ -55,8 +55,6 @@ public final class ClientConfig {
     public boolean hudShowActivity = true;
     public boolean hudShowWatchlist = true;
     public float hudScale = 1.0f;
-    /** SkyCoord runs the breaks: this mod's own rest cycle stays off (breaks SkyCoord asks for still run). Not saved. */
-    public transient boolean restCycleHeld;
     /** Moves the HUD from its corner, in GUI pixels. */
     public int hudOffsetX = 0;
     public int hudOffsetY = 0;
@@ -86,8 +84,8 @@ public final class ClientConfig {
     /** Your Bazaar tax in percent: 1.25, 1.125 or 1 with the Bazaar Flipper upgrades. */
     public double taxPercent = 1.25;
 
-    // The in-game executor's own limits. The backend cannot change these: they are checked in the game before
-    // anything is clicked, whatever the backend asks for.
+    // The executor's limits as SkyBz kept them before the executor moved into SkyCoord. Unused here now: SkyCoord
+    // copies them into config/skycoord/bazaar.json on its first start, so they stay in this file for that.
     /** Most coins one buy order may cost. */
     public double execMaxOrderCoins = 5_000_000;
     /** Never place a buy order that would leave less than this in the purse. */
@@ -103,25 +101,6 @@ public final class ClientConfig {
     /** Pause between two commands (base +/- variance, in ms), like a player deciding what to do next. */
     public int execCommandDelayMs = 4_000;
     public int execCommandDelayVarianceMs = 2_500;
-    /**
-     * Staff macro checks (SkyFlip AutoBuy's): the executor stops the moment one is seen. A camera turn without the
-     * mouse, a block placed next to you, a cage, a hotbar slot change or menu opened without a key press, a teleport.
-     * All on by default.
-     */
-    public boolean staffCheckRotation = true;
-    public boolean staffCheckBlocks = true;
-    public boolean staffCheckCage = true;
-    public boolean staffCheckHotbarMenu = true;
-    public boolean staffCheckTeleport = true;
-    /**
-     * Breaks like a player's (SkyFlip AutoBuy's rest cycle): run for restFlipMinutes +/- variance, log out for
-     * restBreakMinutes +/- variance, log back in, go to the island and switch the executor back on. Off by default.
-     */
-    public boolean restCycle = false;
-    public long restFlipMinutes = 240;
-    public long restFlipVarianceMinutes = 30;
-    public long restBreakMinutes = 120;
-    public long restBreakVarianceMinutes = 20;
     /** How long one menu step may take before the command gives up, in seconds. */
     public int execStepTimeoutSeconds = 6;
     /** In Assist, how long to wait for you to click the final confirm, in seconds. */
@@ -134,8 +113,6 @@ public final class ClientConfig {
     public int execStashMinFreeSlots = 4;
     /** Ping when Assist is waiting for your confirm click. */
     public boolean execAssistSound = true;
-    /** Only work while no other menu is open (never take over a menu you opened). */
-    public boolean execOnlyWhenIdle = true;
 
     // Chat.
     /** Hide the Bazaar's passing messages ("[Bazaar] Submitting buy order...", "Claiming order...", ...). */
@@ -243,10 +220,6 @@ public final class ClientConfig {
         execCommandDelayVarianceMs = Math.max(0, Math.min(execCommandDelayMs, execCommandDelayVarianceMs));
         // A step must outlast its own wait.
         execStepTimeoutSeconds = Math.max(Math.max(2, (execClickDelayMs + execClickDelayVarianceMs) / 1000 + 4), Math.min(60, execStepTimeoutSeconds));
-        restFlipMinutes = Math.max(10, Math.min(1440, restFlipMinutes));
-        restFlipVarianceMinutes = Math.max(0, Math.min(restFlipMinutes - 10, restFlipVarianceMinutes));
-        restBreakMinutes = Math.max(5, Math.min(1440, restBreakMinutes));
-        restBreakVarianceMinutes = Math.max(0, Math.min(restBreakMinutes - 5, restBreakVarianceMinutes));
         execAssistTimeoutSeconds = Math.max(10, Math.min(600, execAssistTimeoutSeconds));
         execStopAfterFailures = Math.max(0, Math.min(50, execStopAfterFailures));
         theme = theme == null ? "Midnight" : theme;

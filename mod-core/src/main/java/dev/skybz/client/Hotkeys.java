@@ -1,6 +1,5 @@
 package dev.skybz.client;
 
-import dev.skybz.client.exec.BazaarExecutor;
 import dev.skybz.client.net.Api;
 import java.util.EnumMap;
 import java.util.Map;
@@ -14,9 +13,6 @@ public final class Hotkeys {
     public enum Action {
         TOGGLE_HUD("Show or hide the HUD"),
         CYCLE_HUD("HUD layout: compact, normal, detailed, dock"),
-        EXEC_ASSIST("Executor: Assist on/off"),
-        EXEC_AUTO("Executor: Auto"),
-        EXEC_STOP("Executor: off now"),
         TRADING_TOGGLE("Trading: start / pause"),
         TRADING_STOP("Trading: stop"),
         KILL("Kill switch (press twice)"),
@@ -63,7 +59,6 @@ public final class Hotkeys {
     }
 
     private String run(Action a, long now) {
-        BazaarExecutor x = ctx.executor;
         Api.Orders o = ctx.client.orders;
         switch (a) {
             case TOGGLE_HUD -> {
@@ -76,32 +71,6 @@ public final class Hotkeys {
                 ctx.config.hudLayout = (ctx.config.hudLayout + 1) % 4;
                 ctx.save();
                 return "HUD: " + new String[] {"compact", "normal", "detailed", "dock"}[ctx.config.hudLayout];
-            }
-            case EXEC_ASSIST -> {
-                if (x == null) {
-                    return "The executor is not available.";
-                }
-                BazaarExecutor.Mode m = x.mode() == BazaarExecutor.Mode.ASSIST ? BazaarExecutor.Mode.OFF : BazaarExecutor.Mode.ASSIST;
-                x.setMode(m);
-                return m == BazaarExecutor.Mode.ASSIST ? "Executor ASSIST: it prepares orders, you click the final confirm." : "Executor OFF.";
-            }
-            case EXEC_AUTO -> {
-                if (x == null) {
-                    return "The executor is not available.";
-                }
-                if (x.mode() == BazaarExecutor.Mode.AUTO) {
-                    x.setMode(BazaarExecutor.Mode.OFF);
-                    return "Executor OFF.";
-                }
-                x.setMode(BazaarExecutor.Mode.AUTO);
-                return "Executor AUTO. The stop key switches it off.";
-            }
-            case EXEC_STOP -> {
-                if (x != null && x.mode() != BazaarExecutor.Mode.OFF) {
-                    x.setMode(BazaarExecutor.Mode.OFF);
-                    return "Executor OFF.";
-                }
-                return null;
             }
             case TRADING_TOGGLE -> {
                 if (o == null) {
@@ -129,7 +98,7 @@ public final class Hotkeys {
                 if (!confirmed(a, now)) {
                     return "Press again within 3s to kill: cancels every order and stops all trading.";
                 }
-                // The executor stays as it is: in live mode it is what cancels the orders in game.
+                // The executor (SkyCoord's) cancels the orders in game in live mode.
                 ctx.client.control("kill", "kill switch hotkey").thenAccept(m -> ctx.chat.add(m));
                 return "Kill switch sent.";
             }

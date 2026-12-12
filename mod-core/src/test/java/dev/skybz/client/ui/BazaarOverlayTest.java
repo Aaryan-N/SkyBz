@@ -132,7 +132,6 @@ class BazaarOverlayTest {
         int layout = ctx.config.hudLayout;
         k.press(Hotkeys.Action.CYCLE_HUD, 9_000);
         assertThat(ctx.config.hudLayout).isEqualTo((layout + 1) % 4);
-        assertThat(k.press(Hotkeys.Action.EXEC_AUTO, 10_000)).isEqualTo("The executor is not available.");
     }
 
     @Test

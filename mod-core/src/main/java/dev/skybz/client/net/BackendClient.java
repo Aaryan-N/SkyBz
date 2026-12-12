@@ -260,7 +260,7 @@ public final class BackendClient {
             if (orders != null && r.control() != null) {
                 Api.Manager m = orders.manager();
                 orders = new Api.Orders(new Api.Manager(r.control(), m.open(), m.committed(), m.slots(), m.slotsUsed(), m.placedToday(),
-                        m.risk(), m.buyingDone()), orders.paper());
+                        m.risk(), m.buyingDone()), orders.paper(), orders.executor());
             }
             if ("dryRun".equals(action) && r.control() != null) {
                 return r.control().dryRun() ? "Back to paper trading" : "LIVE trading is on: press Start when ready";

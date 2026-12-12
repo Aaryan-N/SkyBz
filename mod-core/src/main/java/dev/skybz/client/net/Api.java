@@ -68,7 +68,11 @@ public final class Api {
 
     public record Paper(double purse, double locked, double inventory, double equity, double startedWith) {}
 
-    public record Orders(Manager manager, Paper paper) {}
+    public record Orders(Manager manager, Paper paper, Executor executor) {}
+
+    /** The in-game executor as the engine last heard from it (it runs in SkyCoord now). */
+    public record Executor(boolean connected, boolean ready, String fault, Integer queued, Long lastSeen, String mode, String player, Double purse,
+            Boolean cookie, Boolean skyblock, String message, String version, Integer freeSlots, Long stash) {}
 
     public record Flag(String kind, double risk, String reason) {}
 

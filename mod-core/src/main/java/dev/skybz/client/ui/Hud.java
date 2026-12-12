@@ -5,7 +5,7 @@ import dev.skybz.client.Format;
 import dev.skybz.client.bazaar.BazaarMenu;
 import dev.skybz.client.bazaar.OrderWatch;
 import dev.skybz.client.bazaar.Standing;
-import dev.skybz.client.exec.BazaarExecutor;
+import dev.skybz.client.ExecView;
 import dev.skybz.client.net.Api;
 import dev.skybz.client.net.BackendClient;
 import dev.skybz.client.net.Book;
@@ -423,7 +423,7 @@ public final class Hud {
     }
 
     private void addInventory(List<Row> out, Theme t) {
-        var x = ctx.executor;
+        var x = ExecView.of(ctx.client.orders);
         if (!ctx.config.hudShowInventory || x == null) {
             return;
         }
@@ -486,15 +486,15 @@ public final class Hud {
         if (ctl.killed()) {
             out.add(text("KILL SWITCH ON" + (ctl.killReason() == null ? "" : ": " + ctl.killReason()), t.negative));
         }
-        var st = ctx.link == null ? null : ctx.link.status;
+        var st = ExecView.of(ctx.client.orders);
         if (st != null && st.fault() != null) {
             out.add(text("Executor fault: " + st.fault(), t.negative));
         }
-        var x = ctx.executor;
-        if (!ctl.dryRun() && x != null && x.mode() == BazaarExecutor.Mode.OFF && ctl.running()) {
+        var x = ExecView.of(ctx.client.orders);
+        if (!ctl.dryRun() && x != null && x.mode() == ExecView.Mode.OFF && ctl.running()) {
             out.add(text("LIVE but the executor is off: nothing is placed.", t.warning));
         }
-        if (x != null && x.mode() != BazaarExecutor.Mode.OFF && Boolean.FALSE.equals(x.cookie)) {
+        if (x != null && x.mode() != ExecView.Mode.OFF && Boolean.FALSE.equals(x.cookie)) {
             out.add(text("No Cookie Buff: the executor can't open the Bazaar here.", t.warning));
         }
         Book b = ctx.client.book;
@@ -539,8 +539,8 @@ public final class Hud {
     }
 
     private void addExecutor(List<Row> out, Theme t, int layout) {
-        var x = ctx.executor;
-        if (x == null || !ctx.config.hudShowExecutor || (layout == 0 && x.mode() == BazaarExecutor.Mode.OFF)) {
+        var x = ExecView.of(ctx.client.orders);
+        if (x == null || !ctx.config.hudShowExecutor || (layout == 0 && x.mode() == ExecView.Mode.OFF)) {
             return;
         }
         out.add(section("EXECUTOR"));
@@ -549,10 +549,10 @@ public final class Hud {
             case ASSIST -> t.warning;
             case AUTO -> t.negative;
         };
-        var st = ctx.link == null ? null : ctx.link.status;
+        var st = ExecView.of(ctx.client.orders);
         String q = st == null ? "backend ?" : Boolean.TRUE.equals(st.live()) ? (st.queued() == null ? 0 : st.queued()) + " queued" : "paper";
         out.add(kv(x.mode().name(), q, mc, t.textDim));
-        if (x.mode() != BazaarExecutor.Mode.OFF || layout == 2) {
+        if (x.mode() != ExecView.Mode.OFF || layout == 2) {
             out.add(text(x.activity(), t.textFaint));
         }
     }
@@ -689,11 +689,11 @@ public final class Hud {
         String mode = ctl.label();
         bx -= ui.badgeWidth(mode) + 3;
         ui.badge(bx, y, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning : t.textDim);
-        var x = ctx.executor;
-        if (x != null && x.mode() != BazaarExecutor.Mode.OFF) {
+        var x = ExecView.of(ctx.client.orders);
+        if (x != null && x.mode() != ExecView.Mode.OFF) {
             String e = "EXEC " + x.mode();
             bx -= ui.badgeWidth(e) + 3;
-            ui.badge(bx, y, e, x.mode() == BazaarExecutor.Mode.AUTO ? t.negative : t.warning);
+            ui.badge(bx, y, e, x.mode() == ExecView.Mode.AUTO ? t.negative : t.warning);
         }
     }
 
