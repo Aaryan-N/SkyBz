@@ -15,7 +15,7 @@ public final class Hotkeys {
         TOGGLE_HUD("Show or hide the HUD"),
         CYCLE_HUD("HUD layout: compact, normal, detailed, dock"),
         EXEC_ASSIST("Executor: Assist on/off"),
-        EXEC_AUTO("Executor: Auto (press twice)"),
+        EXEC_AUTO("Executor: Auto"),
         EXEC_STOP("Executor: off now"),
         TRADING_TOGGLE("Trading: start / pause"),
         TRADING_STOP("Trading: stop"),
@@ -92,9 +92,6 @@ public final class Hotkeys {
                 if (x.mode() == BazaarExecutor.Mode.AUTO) {
                     x.setMode(BazaarExecutor.Mode.OFF);
                     return "Executor OFF.";
-                }
-                if (!confirmed(a, now)) {
-                    return "Press again within 3s for AUTO: it clicks the final confirm itself (macro risk).";
                 }
                 x.setMode(BazaarExecutor.Mode.AUTO);
                 return "Executor AUTO. The stop key switches it off.";

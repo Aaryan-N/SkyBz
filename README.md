@@ -172,7 +172,7 @@ fit goes to your stash. SkyBz handles it the way the big mods do, and a bit more
 | Right Control | Opens the window |
 | F7 | Trading: start / pause |
 | F8 | Executor: Assist on/off |
-| F9 | Executor: Auto (press twice within 3 s) |
+| F9 | Executor: Auto |
 | F10 | Executor off, at once |
 | O | Opens Manage Orders |
 | (unbound) | Show/hide the HUD, HUD layout (compact / normal / detailed / dock), trading stop, kill switch (press twice), open the Bazaar, pick up the stash |
@@ -189,7 +189,7 @@ The executor keys, start/pause and the kill switch also work inside menus.
 | `/skybz token <token>` / `url <url>` | Connection settings |
 | `/skybz hud on` / `off` | The overlay |
 | `/skybz exec` | The executor's state, your limits and the backend's |
-| `/skybz exec off` / `assist` / `auto confirm` | Switches the executor (plain `auto` only explains) |
+| `/skybz exec off` / `assist` / `auto` | Switches the executor |
 | `/skybz exec record on` / `off` | Logs every menu and chat line to `config/skybz/menus.log` |
 | `/skybz exec maxorder <coins>` / `reserve <coins>` | Your own limits, like `5m` |
 

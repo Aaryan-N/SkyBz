@@ -33,7 +33,7 @@ import org.slf4j.LoggerFactory;
  * Fabric entry point: registration glue only; behaviour lives in mod-core.
  *
  * <p>Shows the backend's state and sends its commands (start, pause, stop, kill) over HTTP. The in-game executor
- * (live trading) is off at every start; switched on with {@code /skybz exec assist|auto confirm}, it carries out the
+ * (live trading) is off at every start; switched on with {@code /skybz exec assist|auto}, it carries out the
  * backend's orders in the Bazaar menus. The stop key (F10 by default, also inside menus) switches it off at once.
  */
 public final class SkyBzMod implements ClientModInitializer {

@@ -831,13 +831,9 @@ public final class SkyBzUi {
             String label = m.name().charAt(0) + m.name().substring(1).toLowerCase(Locale.ROOT);
             Ui.Style style = x.mode() == m ? (m == BazaarExecutor.Mode.AUTO ? Ui.Style.DANGER : Ui.Style.PRIMARY) : Ui.Style.SECONDARY;
             if (ui.button("mode" + m, new Rect(bx, y, 64, 18), label, style) && x.mode() != m) {
-                if (m == BazaarExecutor.Mode.AUTO) {
-                    confirmExec = "auto";
-                } else {
-                    x.setMode(m);
-                    confirmExec = null;
-                    say("Executor " + m);
-                }
+                x.setMode(m);
+                confirmExec = null;
+                say(m == BazaarExecutor.Mode.AUTO ? "Executor AUTO. F10 stops it." : "Executor " + m);
             }
             bx += 68;
         }
@@ -938,19 +934,12 @@ public final class SkyBzUi {
         if (confirmExec != null) {
             Rect box = new Rect(r.x(), r.bottom() - 52, r.w(), 50);
             ui.panel(box, t.surfaceRaised, t.negative);
-            String what = confirmExec.equals("auto")
-                    ? "AUTO clicks the final confirm itself, with real coins. Hypixel counts this as macroing: ban or wipe risk."
-                    : "LIVE trading spends real coins, with the live Strategy limits (start small).";
+            String what = "LIVE trading spends real coins, with the live Strategy limits (start small).";
             ui.textFit(what, box.x() + 10, box.y() + 9, box.w() - 20, t.text);
-            if (ui.button("confirmExec", new Rect(box.x() + 10, box.y() + 26, 130, 18), confirmExec.equals("auto") ? "Turn on AUTO" : "Switch to LIVE",
+            if (ui.button("confirmExec", new Rect(box.x() + 10, box.y() + 26, 130, 18), "Switch to LIVE",
                     Ui.Style.DANGER)) {
-                if (confirmExec.equals("auto")) {
-                    x.setMode(BazaarExecutor.Mode.AUTO);
-                    say("Executor AUTO. F10 stops it.");
-                } else {
-                    say("Switching to live...");
-                    ctx.client.control("dryRun", "switched from Minecraft", false).thenAccept(this::say);
-                }
+                say("Switching to live...");
+                ctx.client.control("dryRun", "switched from Minecraft", false).thenAccept(this::say);
                 confirmExec = null;
             }
             if (ui.button("cancelExec", new Rect(box.x() + 146, box.y() + 26, 70, 18), "Cancel", Ui.Style.SECONDARY)) {

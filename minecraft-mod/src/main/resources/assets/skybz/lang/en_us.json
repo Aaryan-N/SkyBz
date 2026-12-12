@@ -6,7 +6,7 @@
   "key.skybz.toggle_hud": "Show or hide the HUD",
   "key.skybz.cycle_hud": "HUD layout (compact / normal / detailed / dock)",
   "key.skybz.exec_assist": "Executor: Assist on/off",
-  "key.skybz.exec_auto": "Executor: Auto (press twice)",
+  "key.skybz.exec_auto": "Executor: Auto",
   "key.skybz.trading_toggle": "Trading: start / pause",
   "key.skybz.trading_stop": "Trading: stop",
   "key.skybz.kill": "Kill switch (press twice)",

@@ -21,7 +21,7 @@ public final class Commands {
             "/skybz token <token> - the backend's ADMIN_TOKEN",
             "/skybz url <url> - where the backend runs (default " + dev.skybz.client.config.ClientConfig.DEFAULT_URL + ")",
             "/skybz hud on | off - the on-screen overlay",
-            "/skybz exec [off | assist | auto confirm] - the in-game executor (live trading)",
+            "/skybz exec [off | assist | auto] - the in-game executor (live trading)",
             "/skybz exec record on | off - log Bazaar menus to config/skybz/menus.log",
             "/skybz exec maxorder | reserve <coins> - your own limits (the backend can't raise them)",
             "Press the executor stop key (F10) to switch it off at once.");
@@ -128,10 +128,6 @@ public final class Commands {
                         "Hypixel counts this kind of automation as macroing. Stay at the keyboard.");
             }
             case "auto" -> {
-                if (w.length < 2 || !w[1].equals("confirm")) {
-                    return List.of("AUTO clicks the final confirm itself, with real coins. Try ASSIST first.",
-                            "Hypixel counts this as macroing (ban or wipe risk). Type /skybz exec auto confirm to turn it on.");
-                }
                 x.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.AUTO);
                 return List.of("Executor on, AUTO. Press F10 or /skybz exec off to stop it.");
             }
@@ -158,7 +154,7 @@ public final class Commands {
                 return List.of((w[0].equals("maxorder") ? "Most per order: " : "Purse reserve: ") + Format.coins(w[0].equals("maxorder") ? c.execMaxOrderCoins : c.execPurseReserve));
             }
             default -> {
-                return List.of("Try /skybz exec, /skybz exec off | assist | auto confirm, /skybz exec record on | off.");
+                return List.of("Try /skybz exec, /skybz exec off | assist | auto, /skybz exec record on | off.");
             }
         }
     }
