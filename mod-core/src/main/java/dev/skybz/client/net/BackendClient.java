@@ -117,6 +117,20 @@ public final class BackendClient {
         }, 0, ORDERS_EVERY_MS, TimeUnit.MILLISECONDS);
     }
 
+    /** One polling round now, off the caller's thread (after a command, or when SkyCoord wakes SkyBz). */
+    public void refreshSoon() {
+        ScheduledExecutorService p = poller;
+        if (p != null) {
+            p.execute(() -> {
+                try {
+                    pollOnce(System.currentTimeMillis());
+                } catch (RuntimeException e) {
+                    lastError = e.toString();
+                }
+            });
+        }
+    }
+
     public synchronized void stop() {
         if (poller != null) {
             poller.shutdownNow();
@@ -306,6 +320,18 @@ public final class BackendClient {
         return async(() -> {
             send("POST", "/api/v1/flips/" + encode(flipId) + "/cancel", "{}", JsonObject.class);
             return "Stopped buying " + product;
+        });
+    }
+
+    /**
+     * Forgets one open flip: the engine drops it from its record without doing anything in game (for one you handled
+     * yourself, such as an insta-sell it did not see). Nothing is cancelled or sold.
+     */
+    public CompletableFuture<String> forgetFlip(String flipId, String product) {
+        return async(() -> {
+            send("POST", "/api/v1/flips/" + encode(flipId) + "/forget", "{}", JsonObject.class);
+            refreshSoon();
+            return "Forgot " + product + ": it is off the record";
         });
     }
 

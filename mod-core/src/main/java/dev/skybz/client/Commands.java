@@ -21,10 +21,9 @@ public final class Commands {
             "/skybz token <token> - the backend's ADMIN_TOKEN",
             "/skybz url <url> - where the backend runs (default " + dev.skybz.client.config.ClientConfig.DEFAULT_URL + ")",
             "/skybz hud on | off - the on-screen overlay",
-            "/skybz exec - the executor as the engine sees it (SkyCoord runs it: /skyexec)",
+            "/skybz exec - SkyCoord's executor as the engine sees it",
             "/skybz exec record on | off - log Bazaar menus to config/skybz/menus.log",
-            "/skybz exec maxorder | reserve <coins> - your own limits (the backend can't raise them)",
-            "The executor's stop key (F10, SkyCoord) switches it off at once.");
+            "The executor is SkyCoord's: F8 arms it, F10 stops everything, F9 opens SkyCoord's menu.");
 
     private final ClientContext ctx;
 
@@ -101,12 +100,12 @@ public final class Commands {
     private List<String> exec(String a) {
         var x = ExecView.of(ctx.client.orders);
         if (x == null) {
-            return List.of("The engine has not heard from the executor. SkyCoord runs it: /skyexec auto, or F9.");
+            return List.of("The engine has not heard from SkyCoord's executor yet: press F8 (or /skycoord exec auto) with the Bazaar side playing.");
         }
         List<String> out = new ArrayList<>();
-        out.add("Executor (SkyCoord): " + x.mode() + " - " + x.activity());
+        out.add("SkyCoord executor: " + x.mode() + " - " + x.activity());
         out.add("Engine: " + (Boolean.TRUE.equals(x.live()) ? "LIVE" : "paper (sends nothing)") + (x.fault() != null ? " - FAULT: " + x.fault() : ""));
-        out.add("Switch it with /skyexec [auto | assist | off] or F8/F9/F10; settings in config/skycoord/bazaar.json.");
+        out.add("Switch it with F8 or /skycoord exec [auto | assist | off]; its settings are in SkyCoord's menu (F9).");
         return out;
     }
 

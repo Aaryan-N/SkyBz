@@ -54,6 +54,10 @@ public final class SkyCoordBridge implements Participant {
         ClientContext c = ctx;
         if (c != null) {
             c.dormant = !active;
+            if (active) {
+                // Woken by a hand-over: the engine was just started, so ask it now instead of at the next poll.
+                c.client.refreshSoon();
+            }
         }
     }
 
@@ -70,6 +74,15 @@ public final class SkyCoordBridge implements Participant {
     @Override
     public void resume() {}
 
+    /** Woken by a hand-over: ask the engine now (SkyBz polls on a timer, with no back-off to wait out). */
+    @Override
+    public void reconnect() {
+        ClientContext c = ctx;
+        if (c != null) {
+            c.client.refreshSoon();
+        }
+    }
+
     @Override
     public void emergencyStop(String reason) {}
 
@@ -85,6 +98,8 @@ public final class SkyCoordBridge implements Participant {
         if (c == null) {
             return m;
         }
+        // SkyCoord arms the executor once this says the engine answers (a hand-over waits for it).
+        m.put(StatusKeys.BACKEND, c.client.status == dev.skybz.client.net.BackendClient.Status.ONLINE ? "up" : "down");
         Api.Orders o = c.client.orders;
         if (o != null && o.manager() != null) {
             Api.Manager mg = o.manager();

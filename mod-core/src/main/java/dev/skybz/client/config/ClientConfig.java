@@ -84,43 +84,13 @@ public final class ClientConfig {
     /** Your Bazaar tax in percent: 1.25, 1.125 or 1 with the Bazaar Flipper upgrades. */
     public double taxPercent = 1.25;
 
-    // The executor's limits as SkyBz kept them before the executor moved into SkyCoord. Unused here now: SkyCoord
-    // copies them into config/skycoord/bazaar.json on its first start, so they stay in this file for that.
-    /** Most coins one buy order may cost. */
-    public double execMaxOrderCoins = 5_000_000;
-    /** Never place a buy order that would leave less than this in the purse. */
-    public double execPurseReserve = 1_000_000;
-    /** Most commands (each a few clicks) carried out per hour. */
-    public int execMaxCommandsPerHour = 120;
-    /**
-     * Wait before each click, sign and command, counted from when the menu it acts on appeared (a player reads the
-     * menu first), as in SkyFlip AutoBuy: base +/- a uniform random variance, drawn again for every action.
-     */
-    public int execClickDelayMs = 650;
-    public int execClickDelayVarianceMs = 250;
-    /** Pause between two commands (base +/- variance, in ms), like a player deciding what to do next. */
-    public int execCommandDelayMs = 4_000;
-    public int execCommandDelayVarianceMs = 2_500;
-    /** How long one menu step may take before the command gives up, in seconds. */
-    public int execStepTimeoutSeconds = 6;
-    /** In Assist, how long to wait for you to click the final confirm, in seconds. */
-    public int execAssistTimeoutSeconds = 90;
-    /** Switch the executor off after this many refused or failed commands in a row (0: never). */
-    public int execStopAfterFailures = 3;
-    /** Pick up the stash between commands (items that didn't fit when a part-filled order was claimed). */
-    public boolean execPickupStash = true;
-    /** Free inventory slots the stash pickup waits for. */
-    public int execStashMinFreeSlots = 4;
-    /** Ping when Assist is waiting for your confirm click. */
-    public boolean execAssistSound = true;
-
     // Chat.
     /** Hide the Bazaar's passing messages ("[Bazaar] Submitting buy order...", "Claiming order...", ...). */
     public boolean chatHideBazaarProgress = true;
     /** Hide the stash reminder sent every minute ("You have 12 materials stashed away!"). The HUD shows the stash. */
     public boolean chatHideStashReminders = false;
 
-    // Protections in the Bazaar menus (yours, not the executor's).
+    // Protections in the Bazaar menus (your clicks, not SkyCoord's executor's).
     /** Instant sells (Sell Instantly, Sell Inventory Now, Sell Sacks Now) and instant buys need several clicks. */
     public boolean protectInstant = true;
     /** Clicks needed, within 2 seconds. */
@@ -197,7 +167,6 @@ public final class ClientConfig {
         hudDockWidth = Math.max(18, Math.min(45, hudDockWidth));
         hudOpacity = Math.max(0, Math.min(100, hudOpacity));
         windowOpacity = Math.max(20, Math.min(100, windowOpacity));
-        execStashMinFreeSlots = Math.max(1, Math.min(36, execStashMinFreeSlots));
         protectClicks = Math.max(2, Math.min(10, protectClicks));
         protectMinCoins = Double.isFinite(protectMinCoins) ? Math.max(0, protectMinCoins) : 1_000_000;
         linkSite = java.util.List.of("Coflnet", "skyblock.bz", "skyblock.finance").contains(linkSite) ? linkSite : "Coflnet";
@@ -218,18 +187,7 @@ public final class ClientConfig {
         overlaySide = Math.max(0, Math.min(2, overlaySide));
         overlayScale = Float.isFinite(overlayScale) ? Math.max(0.5f, Math.min(2f, overlayScale)) : 1f;
         taxPercent = Double.isFinite(taxPercent) ? Math.max(0, Math.min(5, taxPercent)) : 1.25;
-        execClickDelayMs = Math.max(0, Math.min(5_000, execClickDelayMs));
-        execClickDelayVarianceMs = Math.max(0, Math.min(execClickDelayMs, execClickDelayVarianceMs));
-        execCommandDelayMs = Math.max(0, Math.min(120_000, execCommandDelayMs));
-        execCommandDelayVarianceMs = Math.max(0, Math.min(execCommandDelayMs, execCommandDelayVarianceMs));
-        // A step must outlast its own wait.
-        execStepTimeoutSeconds = Math.max(Math.max(2, (execClickDelayMs + execClickDelayVarianceMs) / 1000 + 4), Math.min(60, execStepTimeoutSeconds));
-        execAssistTimeoutSeconds = Math.max(10, Math.min(600, execAssistTimeoutSeconds));
-        execStopAfterFailures = Math.max(0, Math.min(50, execStopAfterFailures));
         theme = theme == null ? "Midnight" : theme;
-        execMaxOrderCoins = Double.isFinite(execMaxOrderCoins) ? Math.max(0, Math.min(1_000_000_000, execMaxOrderCoins)) : 5_000_000;
-        execPurseReserve = Double.isFinite(execPurseReserve) ? Math.max(0, execPurseReserve) : 1_000_000;
-        execMaxCommandsPerHour = Math.max(1, Math.min(2_000, execMaxCommandsPerHour));
         token = token == null ? "" : token.trim();
         return this;
     }
