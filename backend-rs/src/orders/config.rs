@@ -68,8 +68,8 @@ pub struct RiskConfig {
     pub max_sell_hours: f64,
     /// Minimum seconds between reprices of one order.
     pub reprice_interval_seconds: f64,
-    /// Most re-bids or re-lists per order; 0 for no cap. Every re-bid is a new buy order to Hypixel, so it counts
-    /// against the daily limit again.
+    /// Most re-bids per buy order; 0 for no cap. Every re-bid is a new buy order to Hypixel, so it counts against the
+    /// daily limit again. Sell offers are re-listed as often as the market needs.
     pub max_reprices: u32,
     /// Re-bid only while the margin at the new price is at least this share of the margin the flip opened with (and
     /// never below `min_margin`); 0 turns it off. Stops a bidding war from walking a good flip down to the floor.
@@ -139,7 +139,7 @@ impl RiskConfig {
             max_buy_hours: 3.0,
             max_sell_hours: 12.0,
             reprice_interval_seconds: 60.0,
-            max_reprices: 4,
+            max_reprices: 20,
             rebid_margin_share: 0.7,
             max_new_per_update: 1,
             daily_buy_cap: 100_000_000.0,

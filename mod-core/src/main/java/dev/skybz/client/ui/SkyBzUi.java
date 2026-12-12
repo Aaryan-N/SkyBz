@@ -1264,7 +1264,7 @@ public final class SkyBzUi {
             new Field("maxBuyHours", "Give up buying after h", Kind.NUM, "Cancel a buy order that hasn't filled by then"),
             new Field("maxSellHours", "Cut the price after h", Kind.NUM, "Then the sell offer may go down to the stop-loss price"),
             new Field("repriceIntervalSeconds", "Re-bid at most every s", Kind.NUM, "How soon it answers being outbid"),
-            new Field("maxReprices", "Max re-bids per order", Kind.INT, "Each re-bid counts against the daily limit; 0: no cap"),
+            new Field("maxReprices", "Max re-bids per order", Kind.INT, "Buy orders only (each counts against the daily limit); 0: no cap"),
             new Field("rebidMarginShare", "Re-bid margin kept %", Kind.PCT, "Of the opening margin; stops bidding wars (0: off)"),
             new Field("useFlipOrder", "Use Flip Order", Kind.BOOL, "on: filled buy orders become sell offers, no claiming"),
             new Field("maxPerProduct", "Batches per product", Kind.INT, "Buy again while earlier batches still sell"),

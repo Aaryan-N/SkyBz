@@ -12,7 +12,8 @@
 //! - **Filled**: Hypixel's Flip Order turns the filled buy order straight into a sell offer, without claiming the items
 //!   (no inventory needed). If Flip Order is refused, the items are claimed and listed.
 //! - **Selling**: sell offer one tick below the best sell offer that isn't ours, never below break-even. Undercut →
-//!   re-list lower, to break-even at most; after `max_sell_hours` down to the stop-loss. If the best price we could
+//!   re-list lower (as often as needed: `max_reprices` caps re-bids only), to break-even at
+//!   most; after `max_sell_hours` down to the stop-loss. If the best price we could
 //!   list at falls past the stop-loss, cancel and sell instantly.
 //! - **Done** when everything bought is sold (or nothing was bought).
 //!
@@ -1104,7 +1105,9 @@ fn tend_sells(
 ) -> bool {
     let (fid, pid) = (f.id.clone(), f.product_id.clone());
     let interval = (r.reprice_interval_seconds * 1000.0) as i64;
-    let may_reprice = |o: &Order| now - o.priced_at >= interval && (r.max_reprices == 0 || o.reprices < r.max_reprices);
+    // No cap on re-lists (`max_reprices` is for re-bids): a sell offer that stops following the market sits above it
+    // and holds its coins and slot, and SkyBz counts only buy orders against the daily limit.
+    let may_reprice = |o: &Order| now - o.priced_at >= interval;
     // Re-pricing a sell offer cancels it first, which puts its unsold items back in the inventory: with no room for
     // them they go to the stash, and the new offer (which lists what is in the inventory) cannot be placed.
     let fits = |o: &Order| free_slots.is_none_or(|free| slots_for(o.remaining()) <= free);
@@ -1714,6 +1717,31 @@ mod tests {
         m.free_slots = Some(30);
         let a = m.tick(260_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
         assert!(a.iter().any(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })), "{:?}", a);
+    }
+
+    #[test]
+    fn sell_offers_keep_following_the_market_past_the_re_bid_cap() {
+        let mut m = live_running();
+        m.risk.max_reprices = 2;
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: f.buy.amount }, 10);
+        let a = m.tick(20, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 20);
+        assert_eq!(only_flip(&m).state, FlipState::Selling, "{:?}", a);
+        // Undercut five times, each past the reprice interval: re-listed every time, cap of 2 or not.
+        let mut relists = 0;
+        for i in 1..=5 {
+            let now = i * 200_000;
+            let ask = 120.0 - i as f64;
+            let a = m.tick(now, &snap(100.0, ask), &[opp(100.1, ask - 0.1)], 1e9);
+            if a.iter().any(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })) {
+                relists += 1;
+            }
+            ack(&mut m, &a, now);
+        }
+        assert_eq!(relists, 5);
     }
 
     #[test]

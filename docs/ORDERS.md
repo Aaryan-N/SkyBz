@@ -56,7 +56,7 @@ pays after tax. A flip is one batch of that position.
    what fitted is listed. With 0 free slots reported, buy claims wait (and the mod refuses them anyway). What
    overflows to the stash is picked up by the mod between commands (`/pickupstash`) once enough slots are free.
 5. **Selling.** One tick below the best sell offer that isn't ours (our other batches don't count), capped at
-   Hypixel's 1B per offer, never below break-even. Undercut → re-list lower, to break-even at most; after
+   Hypixel's 1B per offer, never below break-even. Undercut → re-list lower (no cap on re-lists), to break-even at most; after
    `maxSellHours`, down to the stop-loss price.
 6. **Stop-loss.** If the best price we could list at, after tax, is more than `stopLossPct` below what we paid,
    the sell offer is cancelled and the items are sold instantly into the buy orders.
@@ -78,7 +78,7 @@ pays after tax. A flip is one batch of that position.
 | `stopLossPct` | 10 % | |
 | `lossCooldownMinutes` / `productCooldownMinutes` | 60 / 5 | |
 | `maxBuyHours` / `maxSellHours` | 6 / 24 | |
-| `repriceIntervalSeconds` / `maxReprices` | 20 / 10 | live: 60 / 4; 0 re-bids means no cap |
+| `repriceIntervalSeconds` / `maxReprices` | 20 / 10 | live: 60 / 20; caps re-bids only (sell offers are re-listed as often as needed); 0 means no cap |
 | `rebidMarginShare` | 70 % | re-bid only while the margin keeps this share of the opening margin; 0: off |
 | `useFlipOrder` | on | Flip Order on filled buy orders instead of claiming |
 | `maxPerProduct` | 2 | batches open at once in one product |

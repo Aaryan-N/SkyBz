@@ -818,7 +818,7 @@ const SETTINGS = [
     ["maxBuyHours", "number", "Cancel buy orders after (hours)", "What was bought is still sold.", false],
     ["maxSellHours", "number", "Sell below break-even after (hours)", "Down to the stop-loss price.", false],
     ["repriceIntervalSeconds", "number", "Min seconds between reprices", "", false],
-    ["maxReprices", "int", "Max re-bids per order", "Each re-bid is a new buy order and counts against the daily limit again. 0: no cap.", false],
+    ["maxReprices", "int", "Max re-bids per order", "Each re-bid is a new buy order and counts against the daily limit again. Sell offers have no cap. 0: no cap.", false],
     ["rebidMarginShare", "pct", "Re-bid margin kept", "Re-bid only while the margin stays at least this share of what the flip opened with (0: off).", false],
     ["useFlipOrder", "bool", "Use Flip Order", "Turn filled buy orders straight into sell offers, without claiming.", false],
     ["maxPerProduct", "int", "Batches per product", "A new buy order can go up while earlier batches still sell.", true],

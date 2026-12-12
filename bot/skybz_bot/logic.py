@@ -20,7 +20,7 @@ SETTINGS = {
     "lossCooldownMinutes": ("number", "Cooldown after a loss (minutes)", False),
     "productCooldownMinutes": ("number", "Cooldown after any flip (minutes)", False),
     "repriceIntervalSeconds": ("number", "Min seconds between reprices", False),
-    "maxReprices": ("int", "Max re-bids per order (each counts against the daily limit; 0: no cap)", False),
+    "maxReprices": ("int", "Max re-bids per buy order (each counts against the daily limit; sells have no cap; 0: no cap)", False),
     "rebidMarginShare": ("pct", "Re-bid only while keeping this share of the opening margin (0: off)", False),
     "useFlipOrder": ("bool", "Use Flip Order on filled buy orders", False),
     "maxPerProduct": ("int", "Batches open per product", True),
