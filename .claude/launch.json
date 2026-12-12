@@ -6,18 +6,6 @@
       "runtimeExecutable": "backend-rs/target/debug/skybz-backend.exe",
       "runtimeArgs": [],
       "port": 8090
-    },
-    {
-      "name": "skycoord-host",
-      "runtimeExecutable": "powershell",
-      "runtimeArgs": [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "C:/Users/aarya/AppData/Local/Temp/claude/s/467104790938/scratchpad/run-host.ps1"
-      ],
-      "port": 8070
     }
   ]
 }
