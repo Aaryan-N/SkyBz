@@ -24,6 +24,9 @@ pub struct AppConfig {
     pub history_minute_days: i64,
     /// Days of hourly history to keep in Postgres.
     pub history_hour_days: i64,
+    /// The always-on harvester to fill missed Bazaar history from (docs/HARVESTER.md); empty: off.
+    pub harvest_url: String,
+    pub harvest_token: String,
     /// Play coins the paper exchange starts with.
     pub paper_starting_purse: i64,
     /// Fraction of the market's flow the paper exchange lets fill our orders (lower = more pessimistic), in percent.
@@ -76,6 +79,8 @@ impl AppConfig {
             bazaar_flipper_level: int_(env, "BAZAAR_FLIPPER_LEVEL", 0).clamp(0, 2),
             history_minute_days: int_(env, "HISTORY_MINUTE_DAYS", 3).clamp(1, 60),
             history_hour_days: int_(env, "HISTORY_HOUR_DAYS", 365).clamp(7, 3650),
+            harvest_url: strip_slash(str_(env, "HARVEST_URL", "")),
+            harvest_token: str_(env, "HARVEST_TOKEN", ""),
             paper_starting_purse: int_(env, "PAPER_STARTING_PURSE", 100_000_000).clamp(1, 1_000_000_000_000),
             paper_fill_percent: int_(env, "PAPER_FILL_PERCENT", 50).clamp(1, 100),
             orders_autostart: bool_(env, "ORDERS_AUTOSTART", false),

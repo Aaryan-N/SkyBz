@@ -61,6 +61,13 @@ async fn main() {
     // The writer runs whenever a database is configured, so history resumes on its own if Postgres comes up later.
     let points_tx = match db.as_ref() {
         Some(d) => {
+            // Missed hours first (the backend was off while the Auction House had the game), so the restore sees them.
+            if let Some(h) = persistence::harvest_sync::HarvestSync::new(&cfg.harvest_url, &cfg.harvest_token).map(Arc::new) {
+                if d.available() {
+                    h.run_logged(d, cfg.history_minute_days).await;
+                }
+                tokio::spawn(h.run_periodically(d.clone(), cfg.history_minute_days));
+            }
             if d.available() {
                 match persistence::market_repo::restore(d, &market, util::now_ms()).await {
                     Ok(n) => tracing::info!(target: "DATABASE", "Restored {} history points", n),

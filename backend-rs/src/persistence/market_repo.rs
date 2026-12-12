@@ -43,7 +43,7 @@ impl MinuteSampler {
     }
 }
 
-async fn write_batch(db: &Database, rows: &[(String, Point)]) -> Result<(), String> {
+pub async fn write_batch(db: &Database, rows: &[(String, Point)]) -> Result<(), String> {
     let c = db.client().await?;
     let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
     let at: Vec<i64> = rows.iter().map(|(_, p)| p.at).collect();
