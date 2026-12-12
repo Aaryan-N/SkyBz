@@ -803,7 +803,7 @@ const SETTINGS = [
   ["Budget and caps", [
     ["budgetCap", "coins", "Budget cap", "Most coins tied up at once: live buy orders plus the cost of unsold items.", true],
     ["perItemCap", "coins", "Per-item cap", "Most coins in one product.", true],
-    ["dailyBuyCap", "coins", "Daily buy cap", "Coins placed in buy orders per day (Hypixel's limit is 15B).", true],
+    ["dailyBuyCap", "coins", "Daily buy cap", "Coins placed in buy orders per day, re-bids included (Hypixel's limit is 15B).", true],
     ["maxOpenOrders", "int", "Max open orders", "Also capped by your Bazaar Flipper slots (14 / 21 / 28).", true],
     ["minOrderCoins", "coins", "Smallest order", "Buy orders worth less than this are skipped.", false],
   ]],
@@ -818,7 +818,8 @@ const SETTINGS = [
     ["maxBuyHours", "number", "Cancel buy orders after (hours)", "What was bought is still sold.", false],
     ["maxSellHours", "number", "Sell below break-even after (hours)", "Down to the stop-loss price.", false],
     ["repriceIntervalSeconds", "number", "Min seconds between reprices", "", false],
-    ["maxReprices", "int", "Max re-bids per order", "0: no cap (re-bid for as long as the margin holds).", false],
+    ["maxReprices", "int", "Max re-bids per order", "Each re-bid is a new buy order and counts against the daily limit again. 0: no cap.", false],
+    ["rebidMarginShare", "pct", "Re-bid margin kept", "Re-bid only while the margin stays at least this share of what the flip opened with (0: off).", false],
     ["useFlipOrder", "bool", "Use Flip Order", "Turn filled buy orders straight into sell offers, without claiming.", false],
     ["maxPerProduct", "int", "Batches per product", "A new buy order can go up while earlier batches still sell.", true],
     ["maxOrderItems", "number", "Largest order (items)", "Cancelled part-filled orders are claimed into the inventory (~2,240 items fit).", false],

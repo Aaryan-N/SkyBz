@@ -15,12 +15,30 @@ use crate::market::tax::BazaarFlipper;
 use crate::persistence::db::Database;
 use crate::persistence::orders_repo::{self as repo, AuditEntry};
 use crate::util::now_ms;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
 const EQUITY_EVERY_MS: i64 = 300_000;
+/// Settings key of the coins placed today, kept so a restart doesn't hand back the whole daily cap.
+const PLACED_KEY: &str = "placed_today";
+
+/// Coins placed in buy orders on one UTC day.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+struct DayCount {
+    day: i64,
+    coins: f64,
+}
+
+/// The daily counts of both modes, as saved.
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+struct PlacedToday {
+    paper: DayCount,
+    live: DayCount,
+}
 
 pub struct Engine {
     pub manager: Manager,
@@ -28,6 +46,8 @@ pub struct Engine {
     pub live: LiveExchange,
     /// The risk limits of the mode not in use (the manager holds the active ones): paper and live keep their own.
     other_risk: RiskConfig,
+    /// Coins placed today by the mode not in use, as (UTC day, coins): paper and live count apart.
+    other_placed: (i64, f64),
     last_equity_at: i64,
     logged_seq: u64,
     /// Logged "waiting for the executor" once per outage.
@@ -77,6 +97,7 @@ impl Orders {
         let mut live_state = LiveState::default();
         let mut paper = PaperExchange::new(starting_purse, fill_factor);
         let mut flips = Vec::new();
+        let mut placed = PlacedToday::default();
         if let Some(d) = db.as_ref().filter(|d| d.available()) {
             if let Ok(Some(v)) = repo::get_setting(d, "control").await {
                 control = serde_json::from_value(v).unwrap_or_default();
@@ -86,6 +107,9 @@ impl Orders {
             }
             if let Ok(Some(v)) = repo::get_setting(d, "risk_live").await {
                 risk_live = serde_json::from_value(v).unwrap_or_else(|_| RiskConfig::live_default());
+            }
+            if let Ok(Some(v)) = repo::get_setting(d, PLACED_KEY).await {
+                placed = serde_json::from_value(v).unwrap_or_default();
             }
             if let Ok(Some(v)) = repo::get_setting(d, "live").await {
                 live_state = serde_json::from_value(v).unwrap_or_default();
@@ -111,7 +135,9 @@ impl Orders {
         let autostart = autostart && control.dry_run;
         control.mode = if autostart && !control.killed { RunMode::Running } else { RunMode::Stopped };
         let (active, other) = if control.dry_run { (risk, risk_live) } else { (risk_live, risk) };
+        let (mine, other_placed) = if control.dry_run { (placed.paper, placed.live) } else { (placed.live, placed.paper) };
         let mut manager = Manager::new(control, active, flipper);
+        manager.set_placed(mine.day, mine.coins);
         let n = flips.len();
         manager.restore(flips);
         let c = &manager.control;
@@ -131,7 +157,16 @@ impl Orders {
             settle_pending(&mut manager, &mut live);
         }
         Arc::new(Orders {
-            inner: Mutex::new(Engine { manager, paper, live, other_risk: other, last_equity_at: 0, logged_seq: 0, waiting_logged: false }),
+            inner: Mutex::new(Engine {
+                manager,
+                paper,
+                live,
+                other_risk: other,
+                other_placed: (other_placed.day, other_placed.coins),
+                last_equity_at: 0,
+                logged_seq: 0,
+                waiting_logged: false,
+            }),
             market,
             db,
         })
@@ -245,6 +280,14 @@ impl Orders {
         if let Ok(v) = serde_json::to_value(&e.paper) {
             if let Err(err) = repo::put_setting(db, "paper", &v, "engine", now).await {
                 tracing::warn!(target: "DATABASE", "Could not save the paper account: {}", crate::log::sanitize(&err));
+            }
+        }
+        let (day, coins) = e.manager.placed();
+        let (mine, other) = (DayCount { day, coins }, DayCount { day: e.other_placed.0, coins: e.other_placed.1 });
+        let placed = if e.manager.control.dry_run { PlacedToday { paper: mine, live: other } } else { PlacedToday { paper: other, live: mine } };
+        if let Ok(v) = serde_json::to_value(&placed) {
+            if let Err(err) = repo::put_setting(db, PLACED_KEY, &v, "engine", now).await {
+                tracing::warn!(target: "DATABASE", "Could not save the coins placed today: {}", crate::log::sanitize(&err));
             }
         }
         if e.live.dirty {
@@ -747,6 +790,9 @@ fn switch_mode(e: &mut Engine, dry_run: bool, now: i64, has_db: bool) -> Result<
     e.live.clear();
     e.live.dirty = true;
     std::mem::swap(&mut e.manager.risk, &mut e.other_risk);
+    let mine = e.manager.placed();
+    e.manager.set_placed(e.other_placed.0, e.other_placed.1);
+    e.other_placed = mine;
     e.manager.control.dry_run = dry_run;
     Ok(())
 }

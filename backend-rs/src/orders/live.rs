@@ -1382,6 +1382,7 @@ mod tests {
             sold_items: 0,
             sold_coins: 0.0,
             expected_profit: 0.0,
+            entry_margin: 0.0,
             stop_loss: false,
             insta_pending: false,
             stop_buying: false,

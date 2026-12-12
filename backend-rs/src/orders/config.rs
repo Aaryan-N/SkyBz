@@ -68,11 +68,16 @@ pub struct RiskConfig {
     pub max_sell_hours: f64,
     /// Minimum seconds between reprices of one order.
     pub reprice_interval_seconds: f64,
-    /// Most reprices per order.
+    /// Most re-bids or re-lists per order; 0 for no cap. Every re-bid is a new buy order to Hypixel, so it counts
+    /// against the daily limit again.
     pub max_reprices: u32,
+    /// Re-bid only while the margin at the new price is at least this share of the margin the flip opened with (and
+    /// never below `min_margin`); 0 turns it off. Stops a bidding war from walking a good flip down to the floor.
+    pub rebid_margin_share: f64,
     /// New flips opened per market update at most.
     pub max_new_per_update: u32,
-    /// Coins placed in buy orders per day (Hypixel's limit is 15B, reset at 00:00 GMT).
+    /// Coins placed in buy orders per day, re-bids included (Hypixel's limit is 15B, counted when an order is placed,
+    /// reset at 00:00 GMT).
     pub daily_buy_cap: f64,
     /// Turn filled buy orders into sell offers with Hypixel's Flip Order instead of claiming and relisting.
     pub use_flip_order: bool,
@@ -101,7 +106,8 @@ impl Default for RiskConfig {
             max_buy_hours: 6.0,
             max_sell_hours: 24.0,
             reprice_interval_seconds: 20.0,
-            max_reprices: 0,
+            max_reprices: 10,
+            rebid_margin_share: 0.7,
             max_new_per_update: 2,
             daily_buy_cap: 15_000_000_000.0,
             use_flip_order: true,
@@ -115,7 +121,7 @@ impl RiskConfig {
     /// The starting limits for live trading: small and slow on purpose. Real coins are at stake, the executor is new
     /// and every action is a click in Hypixel's menus. At most 20M in play over 6 order slots (a position uses one
     /// slot buying and one selling), one new position per update, wider margins, a tighter stop-loss, re-bids at
-    /// most once a minute, and orders small enough to claim by hand. Raise them once fills look right.
+    /// most once a minute and four times per order, and orders small enough to claim by hand. Raise them once fills look right.
     pub fn live_default() -> RiskConfig {
         RiskConfig {
             budget_cap: 20_000_000.0,
@@ -133,7 +139,8 @@ impl RiskConfig {
             max_buy_hours: 3.0,
             max_sell_hours: 12.0,
             reprice_interval_seconds: 60.0,
-            max_reprices: 0,
+            max_reprices: 4,
+            rebid_margin_share: 0.7,
             max_new_per_update: 1,
             daily_buy_cap: 100_000_000.0,
             use_flip_order: true,
@@ -179,6 +186,9 @@ impl RiskConfig {
         if !(0.0..1.0).contains(&self.min_margin) {
             p.push("minMargin must be between 0 and 1".into());
         }
+        if !(0.0..=1.0).contains(&self.rebid_margin_share) {
+            p.push("rebidMarginShare must be between 0 and 1".into());
+        }
         for (name, v) in [
             ("minItemsPerHour", self.min_items_per_hour),
             ("minOrderCoins", self.min_order_coins),
@@ -218,6 +228,7 @@ mod tests {
         assert!(live.validate().is_empty());
         assert!(live.budget_cap <= 20_000_000.0 && live.max_open_orders <= 6 && live.daily_buy_cap <= 100_000_000.0);
         assert!(live.max_order_items <= 4_480.0 && live.use_flip_order);
+        assert!(live.max_reprices > 0 && RiskConfig::default().max_reprices > 0, "re-bids are capped by default");
         let c = Control::default();
         assert!(c.dry_run);
         assert_eq!(c.mode, RunMode::Stopped);
@@ -225,8 +236,9 @@ mod tests {
 
     #[test]
     fn bad_values_are_explained() {
-        let r = RiskConfig { per_item_cap: 2e8, stop_loss_pct: 0.0, daily_buy_cap: 2e10, ..RiskConfig::default() };
+        let r = RiskConfig { per_item_cap: 2e8, stop_loss_pct: 0.0, daily_buy_cap: 2e10, rebid_margin_share: 1.5, ..RiskConfig::default() };
         let p = r.validate();
+        assert!(p.iter().any(|s| s.contains("rebidMarginShare")));
         assert!(p.contains(&"perItemCap cannot be above budgetCap".to_string()));
         assert!(p.contains(&"stopLossPct must be between 0.01 and 0.9".to_string()));
         assert!(p.iter().any(|s| s.contains("15B")));

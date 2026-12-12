@@ -37,8 +37,10 @@ pays after tax. A flip is one batch of that position.
    more than `maxRisk`. Quantity is the scorer's quantity, cut to `maxOrderItems`, what is left of the per-product
    cap, the remaining budget, the purse and the daily cap. Orders under `minOrderCoins` are skipped.
 2. **Buying.** Outbid → re-bid one tick above the best buy order that isn't ours, if the margin still clears
-   `minMargin`, no more than once per `repriceIntervalSeconds` (and `maxReprices` times, if not 0: by default there
-   is no cap). A re-bid cancels the order and places a new one, so Hypixel hands over what the old one bought:
+   `minMargin` and at least `rebidMarginShare` of the margin the flip opened with, no more than once per
+   `repriceIntervalSeconds` and `maxReprices` times (0: no cap), and only while the daily cap has room for the new
+   order. A re-bid cancels the order and places a new one for what is left, which Hypixel counts against the daily
+   limit again (and so does SkyBz). Hypixel also hands over what the old one bought:
    those items are listed at once, while the new buy order keeps going. The buy order is cancelled when it is older
    than `maxBuyHours`, when the operator cancels the flip, or when risk rises above `maxRisk` before anything is
    bought.
@@ -76,12 +78,13 @@ pays after tax. A flip is one batch of that position.
 | `stopLossPct` | 10 % | |
 | `lossCooldownMinutes` / `productCooldownMinutes` | 60 / 5 | |
 | `maxBuyHours` / `maxSellHours` | 6 / 24 | |
-| `repriceIntervalSeconds` / `maxReprices` | 20 / 0 | 0 re-bids means no cap |
+| `repriceIntervalSeconds` / `maxReprices` | 20 / 10 | live: 60 / 4; 0 re-bids means no cap |
+| `rebidMarginShare` | 70 % | re-bid only while the margin keeps this share of the opening margin; 0: off |
 | `useFlipOrder` | on | Flip Order on filled buy orders instead of claiming |
 | `maxPerProduct` | 2 | batches open at once in one product |
 | `maxOrderItems` | 71,680 | largest buy order (live: 4,480, two inventories' worth) |
 | `maxNewPerUpdate` | 2 | |
-| `dailyBuyCap` | 15B | Hypixel's daily limit, reset 00:00 GMT |
+| `dailyBuyCap` | 15B | coins placed in buy orders per UTC day, re-bids included (Hypixel's limit, reset 00:00 GMT; one order counts at most 1B). Paper and live count apart, and the count is saved, so a restart keeps it |
 
 Invalid values are refused with the reasons.
 

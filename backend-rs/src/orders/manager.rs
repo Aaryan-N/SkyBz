@@ -5,8 +5,10 @@
 //! sitting at the top of the buy side and the batches it bought sitting at the top of the sell side, re-bid whenever
 //! someone outbids them, for as long as the spread pays after tax. A flip is one batch of that:
 //! - **Buying**: buy order one tick above the best buy order that isn't ours. Outbid → re-bid, for as long as the
-//!   margin holds (no cap, at most once per `reprice_interval_seconds`). Not claimed while it fills. Stale, cancelled
-//!   by the operator, or risk rose with nothing bought → cancel, and claim what it bought.
+//!   margin holds (at least `rebid_margin_share` of the margin it opened with), at most once per
+//!   `reprice_interval_seconds` and `max_reprices` times, and while the daily cap has room for it: a re-bid is a new
+//!   buy order to Hypixel and counts against its daily limit again. Not claimed while it fills. Stale, cancelled by
+//!   the operator, or risk rose with nothing bought → cancel, and claim what it bought.
 //! - **Filled**: Hypixel's Flip Order turns the filled buy order straight into a sell offer, without claiming the items
 //!   (no inventory needed). If Flip Order is refused, the items are claimed and listed.
 //! - **Selling**: sell offer one tick below the best sell offer that isn't ours, never below break-even. Undercut →
@@ -30,6 +32,13 @@ const HOUR_MS: f64 = 3_600_000.0;
 const DAY_MS: i64 = 86_400_000;
 /// Hypixel refuses sell offers worth more than this.
 pub const MAX_SELL_OFFER_COINS: f64 = 1_000_000_000.0;
+/// Hypixel's daily limit counts at most this much of one order.
+pub const DAILY_LIMIT_PER_ORDER: f64 = 1_000_000_000.0;
+
+/// What placing a buy order worth `coins` takes from Hypixel's daily limit.
+pub fn daily_limit_cost(coins: f64) -> f64 {
+    coins.max(0.0).min(DAILY_LIMIT_PER_ORDER)
+}
 const NOTICES_KEPT: usize = 500;
 const CLOSED_KEPT: usize = 200;
 /// After a claim that brought nothing (inventory full), wait this long before claiming again.
@@ -239,12 +248,7 @@ impl Manager {
     /// open (its buy order and one sell offer can be live together), so flips opened now don't later run into
     /// Hypixel's order limit.
     pub fn slots_reserved(&self) -> usize {
-        let ahead: usize = self
-            .flips
-            .values()
-            .filter(|f| f.state == FlipState::Buying && f.sells.iter().all(|s| !s.live()))
-            .map(|_| 1)
-            .sum();
+        let ahead: usize = self.flips.values().filter(|f| f.state == FlipState::Buying && f.sells.iter().all(|s| !s.live())).map(|_| 1).sum();
         self.slots_used() + ahead
     }
 
@@ -262,6 +266,18 @@ impl Manager {
             placed_today: self.placed_today,
             open: self.flips.values().cloned().collect(),
         }
+    }
+
+    /// Coins placed in buy orders on the current UTC day (re-bids included), with that day's number.
+    pub fn placed(&self) -> (i64, f64) {
+        (self.day, self.placed_today)
+    }
+
+    /// Puts back a count saved by `placed` (after a restart, or switching between paper and live). A count from an
+    /// earlier day is dropped at the next tick.
+    pub fn set_placed(&mut self, day: i64, coins: f64) {
+        self.day = day;
+        self.placed_today = if coins.is_finite() { coins.max(0.0) } else { 0.0 };
     }
 
     /// Flips changed since the last call (open or just closed), for storage.
@@ -415,9 +431,17 @@ impl Manager {
             let mine = ours.get(&f.product_id).cloned().unwrap_or_default();
             let room = if f.paper { None } else { self.free_slots };
             let waited = f.room_wait;
-            if manage(f, p, opp, &mine, &self.risk, self.flipper, room, now, &mut out) {
+            let day_left = (self.risk.daily_buy_cap - self.placed_today).max(0.0);
+            let asked = out.len();
+            if manage(f, p, opp, &mine, &self.risk, self.flipper, room, day_left, now, &mut out) {
                 f.updated_at = now;
                 self.dirty.insert(id.clone());
+            }
+            // A re-bid places a new buy order for what is left, at the new price: Hypixel counts it again.
+            for a in &out[asked..] {
+                if let Action::Reprice { side: Side::Buy, price, .. } = a {
+                    self.placed_today += daily_limit_cost(price * f.buy.remaining() as f64);
+                }
             }
             let held_back = (f.room_wait && !waited).then(|| f.clone());
             let done = f.state == FlipState::Done;
@@ -604,6 +628,7 @@ impl Manager {
                 sold_items: 0,
                 sold_coins: 0.0,
                 expected_profit: o.net_per_item * qty as f64,
+                entry_margin: o.margin,
                 stop_loss: false,
                 insta_pending: false,
                 stop_buying: false,
@@ -621,7 +646,7 @@ impl Manager {
             used += 2;
             committed += cost;
             purse -= cost;
-            self.placed_today += cost;
+            self.placed_today += daily_limit_cost(cost);
             opened += 1;
         }
     }
@@ -890,8 +915,9 @@ fn sell_market(f: &Flip, p: Option<&Product>, opp: Option<&Opportunity>, ours: &
     }
 }
 
-/// One flip's next step. `ours` = every live order of ours on this product (other batches too). Returns true when
-/// it changed (an action was asked or its state moved).
+/// One flip's next step. `ours` = every live order of ours on this product (other batches too). `day_left` = coins
+/// the daily cap still allows to be placed (a re-bid needs room for what is left of the order). Returns true when it
+/// changed (an action was asked or its state moved).
 #[allow(clippy::too_many_arguments)]
 pub fn manage(
     f: &mut Flip,
@@ -901,6 +927,7 @@ pub fn manage(
     r: &RiskConfig,
     tax: BazaarFlipper,
     free_slots: Option<i64>,
+    day_left: f64,
     now: i64,
     out: &mut Vec<Action>,
 ) -> bool {
@@ -954,8 +981,12 @@ pub fn manage(
                     }
                 };
                 let outbid = target > b.price + TICK / 2.0;
-                let margin_ok = tax.net_per_item(target, o.sell_at) >= r.min_margin * target;
-                if outbid && margin_ok && target <= r.per_item_cap && may_reprice(b) {
+                // Keep a share of the margin the flip opened with, so a bidding war can't walk it down to the floor.
+                let floor = r.min_margin.max(r.rebid_margin_share * f.entry_margin);
+                let margin_ok = tax.net_per_item(target, o.sell_at) >= floor * target;
+                // Room left today for the new order (Hypixel would refuse it after the old one is cancelled).
+                let cap_ok = daily_limit_cost(target * b.remaining() as f64) <= day_left;
+                if outbid && margin_ok && cap_ok && target <= r.per_item_cap && may_reprice(b) {
                     if short_of_room {
                         f.room_wait = true;
                         return false;
@@ -993,7 +1024,7 @@ pub fn manage(
             return true;
         }
         f.state = FlipState::Selling;
-        manage(f, p, opp, ours, r, tax, free_slots, now, out);
+        manage(f, p, opp, ours, r, tax, free_slots, day_left, now, out);
         return true;
     }
     if f.state != FlipState::Selling {
@@ -1927,6 +1958,8 @@ mod tests {
     fn re_bids_have_no_cap_when_max_reprices_is_zero() {
         let mut m = running();
         m.control.dry_run = false;
+        m.risk.max_reprices = 0;
+        m.risk.rebid_margin_share = 0.0;
         let o = [opp(100.1, 119.9)];
         let a = m.tick(0, &snap(100.0, 120.0), &o, 1e9);
         ack(&mut m, &a, 0);
@@ -1940,6 +1973,101 @@ mod tests {
             ack(&mut m, &a, now);
         }
         assert!(only_flip(&m).buy.reprices >= 60);
+    }
+
+    /// A live manager with one buy order of 1,000 at 100.1 placed and acknowledged at time 0.
+    fn live_buying(m: &mut Manager) -> [Opportunity; 1] {
+        m.control.dry_run = false;
+        let o = [opp(100.1, 119.9)];
+        let a = m.tick(0, &snap(100.0, 120.0), &o, 1e9);
+        assert!(matches!(a[0], Action::Place { side: Side::Buy, .. }), "{:?}", a);
+        ack(m, &a, 0);
+        o
+    }
+
+    #[test]
+    fn re_bids_count_against_the_daily_cap() {
+        let mut m = running();
+        let o = live_buying(&mut m);
+        assert!((m.placed().1 - 100_100.0).abs() < 1e-6);
+        // Outbid: the re-bid is a new order for the 1,000 left at 100.3, and Hypixel counts it again.
+        let a = m.tick(60_000, &snap(100.2, 120.0), &o, 1e9);
+        assert!(matches!(a[0], Action::Reprice { side: Side::Buy, price, .. } if price == 100.3), "{:?}", a);
+        assert!((m.placed().1 - (100_100.0 + 100_300.0)).abs() < 1e-6, "{}", m.placed().1);
+        // Only what is left is placed again.
+        ack(&mut m, &a, 60_000);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: 400 }, 61_000);
+        let before = m.placed().1;
+        let a = m.tick(120_000, &snap(100.4, 120.0), &o, 1e9);
+        assert!(matches!(a[0], Action::Reprice { side: Side::Buy, price, .. } if price == 100.5), "{:?}", a);
+        assert!((m.placed().1 - before - 600.0 * 100.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn no_re_bid_without_room_in_the_daily_cap() {
+        let mut m = running();
+        m.risk.daily_buy_cap = 150_000.0;
+        let o = live_buying(&mut m);
+        // 49,900 left today, the re-bid needs 100,300: the order stays where it is (and keeps filling).
+        let a = m.tick(60_000, &snap(100.2, 120.0), &o, 1e9);
+        assert!(a.iter().all(|a| !matches!(a, Action::Reprice { .. })), "{:?}", a);
+        assert!(only_flip(&m).buy.live());
+    }
+
+    #[test]
+    fn re_bids_keep_a_share_of_the_opening_margin() {
+        let mut m = running();
+        let o = live_buying(&mut m);
+        let entry = only_flip(&m).entry_margin;
+        assert!((entry - o[0].margin).abs() < 1e-12, "{}", entry);
+        // Outbid at 108: the margin after tax at 108.1 is 9.5%, above minMargin (2%) but under 70% of the 18.3% it
+        // opened with (12.8%).
+        let a = m.tick(60_000, &snap(108.0, 120.0), &o, 1e9);
+        assert!(a.iter().all(|a| !matches!(a, Action::Reprice { .. })), "{:?}", a);
+        // With the share off, only minMargin applies.
+        m.risk.rebid_margin_share = 0.0;
+        let a = m.tick(120_000, &snap(108.0, 120.0), &o, 1e9);
+        assert!(matches!(a[0], Action::Reprice { side: Side::Buy, price, .. } if price == 108.1), "{:?}", a);
+    }
+
+    #[test]
+    fn re_bids_are_capped_by_default() {
+        let mut m = running();
+        let o = live_buying(&mut m);
+        let mut price = 100.1;
+        let mut rebids = 0;
+        for i in 1..=30 {
+            let now = i * 60_000;
+            let a = m.tick(now, &snap(price + 0.1, 130.0), &o, 1e9);
+            if let Some(Action::Reprice { price: p, .. }) = a.iter().find(|a| matches!(a, Action::Reprice { .. })) {
+                price = *p;
+                rebids += 1;
+            }
+            ack(&mut m, &a, now);
+        }
+        assert_eq!(rebids, RiskConfig::default().max_reprices);
+    }
+
+    #[test]
+    fn the_daily_count_survives_a_restore_and_resets_the_next_day() {
+        let mut m = running();
+        // Restored after a restart with the cap all but used: no new flip today.
+        m.set_placed(0, m.risk.daily_buy_cap - 50.0);
+        let o = [opp(100.1, 119.9)];
+        assert!(m.tick(1_000, &snap(100.0, 120.0), &o, 1e9).is_empty());
+        // A new UTC day starts from 0.
+        let a = m.tick(DAY_MS + 1_000, &snap(100.0, 120.0), &o, 1e9);
+        assert!(matches!(a[0], Action::Place { side: Side::Buy, .. }), "{:?}", a);
+        assert_eq!(m.placed().0, 1);
+        assert!((m.placed().1 - 100_100.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn one_order_counts_at_most_1b_against_the_daily_limit() {
+        assert_eq!(daily_limit_cost(5e9), 1e9);
+        assert_eq!(daily_limit_cost(2e8), 2e8);
+        assert_eq!(daily_limit_cost(-1.0), 0.0);
     }
 
     #[test]

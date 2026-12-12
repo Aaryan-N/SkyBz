@@ -1253,7 +1253,7 @@ public final class SkyBzUi {
     static final List<Field> STRATEGY = List.of(
             new Field("budgetCap", "Budget in play", Kind.COINS, "Coins tied up at once: buy orders plus unsold items"),
             new Field("perItemCap", "Most per product", Kind.COINS, "Coins in any one product"),
-            new Field("dailyBuyCap", "Most bought per day", Kind.COINS, "Hypixel's own limit is 15B a day"),
+            new Field("dailyBuyCap", "Most bought per day", Kind.COINS, "Re-bids count too; Hypixel's own limit is 15B a day"),
             new Field("maxOpenOrders", "Order slots", Kind.INT, "Bazaar allows 14, 21 or 28 with Bazaar Flipper"),
             new Field("maxNewPerUpdate", "New flips per update", Kind.INT, "How fast it opens positions (an update is ~20 s)"),
             new Field("minOrderCoins", "Smallest order", Kind.COINS, "Skip orders worth less than this"),
@@ -1264,7 +1264,8 @@ public final class SkyBzUi {
             new Field("maxBuyHours", "Give up buying after h", Kind.NUM, "Cancel a buy order that hasn't filled by then"),
             new Field("maxSellHours", "Cut the price after h", Kind.NUM, "Then the sell offer may go down to the stop-loss price"),
             new Field("repriceIntervalSeconds", "Re-bid at most every s", Kind.NUM, "How soon it answers being outbid"),
-            new Field("maxReprices", "Max re-bids per order", Kind.INT, "0: no cap, re-bid while the margin holds"),
+            new Field("maxReprices", "Max re-bids per order", Kind.INT, "Each re-bid counts against the daily limit; 0: no cap"),
+            new Field("rebidMarginShare", "Re-bid margin kept %", Kind.PCT, "Of the opening margin; stops bidding wars (0: off)"),
             new Field("useFlipOrder", "Use Flip Order", Kind.BOOL, "on: filled buy orders become sell offers, no claiming"),
             new Field("maxPerProduct", "Batches per product", Kind.INT, "Buy again while earlier batches still sell"),
             new Field("maxOrderItems", "Largest order (items)", Kind.NUM, "Part-filled cancels are claimed (~2,240 fit)"),

@@ -103,6 +103,10 @@ pub struct Flip {
     pub sold_coins: f64,
     /// Expected profit when the flip was opened, for comparison.
     pub expected_profit: f64,
+    /// Margin after tax (fraction of the buy price) when the flip was opened; re-bids keep a share of it. 0 for flips
+    /// saved before it was recorded (only `min_margin` applies to those).
+    #[serde(default)]
+    pub entry_margin: f64,
     /// Stop-loss triggered: get out at market.
     pub stop_loss: bool,
     /// An instant sell is waiting for the exchange's answer.
