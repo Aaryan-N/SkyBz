@@ -53,6 +53,11 @@ public final class SessionGuard {
     private long transferExpectedAt = Long.MIN_VALUE / 2;
     /** SkyCoord's staff-check hook (it stops every mod and sounds one alarm); null without SkyCoord. */
     public volatile Consumer<String> onStaffCheck;
+    /**
+     * SkyCoord runs the session's protections itself, once for both sides (the staff check, Anti-AFK, breaks, the way
+     * back to the island): this guard's own staff check, rest cycle and AFK-lobby break stay off so nothing runs twice.
+     */
+    public volatile boolean guardedBySkyCoord;
     /** The last staff check seen, for the window. */
     private String lastStaffCheck;
 
@@ -93,6 +98,13 @@ public final class SessionGuard {
         }
         lastMode = mode;
 
+        if (guardedBySkyCoord) {
+            staff.reset();
+            if (rest.phase() != RestCycle.Phase.OFF) {
+                rest.cancel("SKYCOORD TAKES THE BREAKS");
+            }
+            return;
+        }
         boolean ready = game.ready();
         boolean input = ready && game.userInput();
         Set<StaffCheck.Kind> kinds = StaffCheck.enabled(c);
@@ -183,6 +195,9 @@ public final class SessionGuard {
      * a staff check; being sent to the AFK lobby while the executor runs logs out for a short break.
      */
     public void onChat(String text, long now) {
+        if (guardedBySkyCoord) {
+            return;
+        }
         if (StaffCheck.restartNotice(text)) {
             transferExpectedAt = now;
             return;
@@ -199,6 +214,9 @@ public final class SessionGuard {
 
     /** Where the rest cycle is, for the window. */
     public String restStatus(long now) {
+        if (guardedBySkyCoord) {
+            return "SkyCoord takes the breaks";
+        }
         long left = rest.deadline() - now;
         return switch (rest.phase()) {
             case OFF -> rest.reason().isEmpty() ? (config.get().restCycle ? "Waiting for the executor" : "Off") : "Off: " + rest.reason().toLowerCase(java.util.Locale.ROOT);

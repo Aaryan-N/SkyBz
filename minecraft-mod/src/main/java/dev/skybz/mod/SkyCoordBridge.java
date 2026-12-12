@@ -34,7 +34,26 @@ public final class SkyCoordBridge implements Participant {
         c.config.restCycleHeld = true;
         if (c.guard != null) {
             c.guard.onStaffCheck = kind -> k.staffCheck("skybz", "Possible staff check: " + kind);
+            // A SkyCoord that runs the session's staff check, Anti-AFK and breaks itself: SkyBz's own stay off.
+            c.guard.guardedBySkyCoord = k.guardsSession();
         }
+    }
+
+    /** SkyBz's own work in the Bazaar menus, so SkyCoord's staff check does not take them for someone else's. */
+    @Override
+    public boolean ownsScreen() {
+        ClientContext c = ctx;
+        if (c == null || c.executor == null) {
+            return false;
+        }
+        if (c.executor.acting(System.currentTimeMillis())) {
+            return true;
+        }
+        // Bazaar menus while the executor is on: it opens them, sometimes a moment before or after it counts as acting.
+        var screen = net.minecraft.client.Minecraft.getInstance().gui.screen();
+        return c.executor.mode() != BazaarExecutor.Mode.OFF
+                && screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>
+                && dev.skybz.client.exec.BazaarText.bazaarMenu(dev.skybz.client.exec.BazaarText.clean(screen.getTitle().getString()));
     }
 
     @Override

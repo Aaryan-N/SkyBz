@@ -136,6 +136,26 @@ class SessionGuardTest {
     }
 
     @Test
+    void under_skycoord_its_own_staff_check_and_breaks_stay_off() {
+        guard.guardedBySkyCoord = true;
+        config.restCycle = true;
+        config.restFlipMinutes = 10;
+        config.restFlipVarianceMinutes = 0;
+        executor.setMode(BazaarExecutor.Mode.AUTO);
+        ticks(5);
+        game.yaw = 90;
+        ticks(1);
+        assertEquals(BazaarExecutor.Mode.AUTO, executor.mode(), "SkyCoord's staff check covers the Bazaar");
+        assertEquals(0, game.alarms);
+        now += 11 * 60_000;
+        ticks(2);
+        assertEquals(0, game.disconnects, "SkyCoord takes the breaks");
+        assertEquals(RestCycle.Phase.OFF, guard.rest().phase());
+        guard.onChat("You are AFK. Move around to return from AFK.", now);
+        assertEquals(0, game.disconnects);
+    }
+
+    @Test
     void a_rest_break_logs_out_and_comes_back_switched_on() {
         config.restCycle = true;
         config.restFlipMinutes = 10;
