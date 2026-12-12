@@ -203,6 +203,20 @@ impl RiskConfig {
         p
     }
 
+    /// Reads risk limits as saved, with `defaults` (the mode's own) for anything unreadable. Settings saved before
+    /// re-bids counted against the daily cap (no `rebidMarginShare` yet) with re-bids uncapped (`maxReprices` 0) get
+    /// the mode's default cap once; true when that happened, so the caller saves them back. A 0 chosen afterwards is
+    /// kept.
+    pub fn from_saved(v: serde_json::Value, defaults: RiskConfig) -> (RiskConfig, bool) {
+        let before_share = v.get("rebidMarginShare").is_none();
+        let Ok(mut r) = serde_json::from_value::<RiskConfig>(v) else { return (defaults, false) };
+        let upgraded = before_share && r.max_reprices == 0;
+        if upgraded {
+            r.max_reprices = defaults.max_reprices;
+        }
+        (r, upgraded)
+    }
+
     /// Product ids upper-cased and de-duplicated.
     pub fn normalized(mut self) -> RiskConfig {
         for list in [&mut self.whitelist, &mut self.blacklist] {
@@ -232,6 +246,26 @@ mod tests {
         let c = Control::default();
         assert!(c.dry_run);
         assert_eq!(c.mode, RunMode::Stopped);
+    }
+
+    #[test]
+    fn uncapped_re_bids_saved_before_the_cap_get_it_once() {
+        let old = serde_json::json!({ "budgetCap": 5e7, "perItemCap": 5e6, "maxReprices": 0 });
+        let (r, up) = RiskConfig::from_saved(old, RiskConfig::live_default());
+        assert!(up);
+        assert_eq!((r.max_reprices, r.budget_cap), (RiskConfig::live_default().max_reprices, 5e7));
+        // A cap already set is kept.
+        let (r, up) = RiskConfig::from_saved(serde_json::json!({ "maxReprices": 7 }), RiskConfig::default());
+        assert!(!up);
+        assert_eq!(r.max_reprices, 7);
+        // 0 chosen after the change (rebidMarginShare saved with it) means no cap, as asked.
+        let (r, up) = RiskConfig::from_saved(serde_json::json!({ "maxReprices": 0, "rebidMarginShare": 0.7 }), RiskConfig::default());
+        assert!(!up);
+        assert_eq!(r.max_reprices, 0);
+        // Unreadable: the mode's defaults.
+        let (r, up) = RiskConfig::from_saved(serde_json::json!("nonsense"), RiskConfig::live_default());
+        assert!(!up);
+        assert_eq!(r, RiskConfig::live_default());
     }
 
     #[test]

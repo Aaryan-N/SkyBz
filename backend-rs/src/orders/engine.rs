@@ -102,11 +102,19 @@ impl Orders {
             if let Ok(Some(v)) = repo::get_setting(d, "control").await {
                 control = serde_json::from_value(v).unwrap_or_default();
             }
-            if let Ok(Some(v)) = repo::get_setting(d, "risk").await {
-                risk = serde_json::from_value(v).unwrap_or_default();
-            }
-            if let Ok(Some(v)) = repo::get_setting(d, "risk_live").await {
-                risk_live = serde_json::from_value(v).unwrap_or_else(|_| RiskConfig::live_default());
+            for (key, slot, defaults) in [("risk", &mut risk, RiskConfig::default()), ("risk_live", &mut risk_live, RiskConfig::live_default())] {
+                let Ok(Some(v)) = repo::get_setting(d, key).await else { continue };
+                let (r, upgraded) = RiskConfig::from_saved(v, defaults);
+                if upgraded {
+                    // Saved back at once, so it happens only this one time.
+                    tracing::warn!(target: "ORDERS", "Re-bids were uncapped in the {} settings: maxReprices set to {} (re-bids now count against the daily limit)", key, r.max_reprices);
+                    if let Ok(v) = serde_json::to_value(&r) {
+                        if let Err(err) = repo::put_setting(d, key, &v, "SkyBz upgrade", now_ms()).await {
+                            tracing::warn!(target: "DATABASE", "Could not save the upgraded {} settings: {}", key, crate::log::sanitize(&err));
+                        }
+                    }
+                }
+                *slot = r;
             }
             if let Ok(Some(v)) = repo::get_setting(d, PLACED_KEY).await {
                 placed = serde_json::from_value(v).unwrap_or_default();
