@@ -108,6 +108,28 @@ public final class SkyCoordBridge implements Participant {
         return m;
     }
 
+    /** Every open flip, for SkyCoord's dashboard: what SkyBz tracks, never read from a menu. */
+    @Override
+    public java.util.List<String> overview() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        ClientContext c = ctx;
+        Api.Orders o = c == null ? null : c.client.orders;
+        if (o == null || o.manager() == null || o.manager().open() == null) {
+            return out;
+        }
+        for (Api.OpenFlip f : o.manager().open()) {
+            var bp = c.client.book.get(f.productId());
+            String name = bp != null ? bp.displayName() : dev.skybz.client.Format.product(f.productId());
+            Api.Order b = f.buy();
+            String doing = "buying".equals(f.state()) && b != null
+                    ? "buying " + b.filled() + "/" + b.amount() + " at " + dev.skybz.client.Format.price(b.price())
+                    : f.liveSell() != null ? "selling " + f.sold() + "/" + f.boughtItems() + " at " + dev.skybz.client.Format.price(f.liveSell().price())
+                    : f.state();
+            out.add(name + ": " + doing + ", exp " + dev.skybz.client.Format.signed(f.expectedProfit()) + (f.stopLoss() ? " (stop-loss)" : ""));
+        }
+        return out;
+    }
+
     @Override
     public void applyLook(Look look) {
         ClientContext c = ctx;
