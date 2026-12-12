@@ -436,6 +436,10 @@ public final class SkyBzUi {
 
     // --- positions ------------------------------------------------------------------------------------------------
 
+    /** The position whose Forget was pressed once, and when: a second press within 4 s forgets it. */
+    private String forgetAsk;
+    private long forgetAskAt;
+
     private void drawPositions(Rect r, long now) {
         Api.Manager m = ctx.client.orders.manager();
         ui.text(m.open().size() + " open · " + m.slotsUsed() + "/" + m.slots() + " slots · " + Format.coins(m.committed()) + " in play · Green: top of the book,"
@@ -468,7 +472,7 @@ public final class SkyBzUi {
         int off = ui.beginScroll(id, r, list.size() * rowH);
         int y = r.y() - off;
         int nameW = Math.max(100, r.w() * 24 / 100);
-        int actW = actions ? 76 : 8;
+        int actW = actions ? 136 : 8;
         int col = (r.w() - nameW - actW - 70) / 2;
         for (Api.OpenFlip f : list) {
             Rect row = new Rect(r.x(), y, r.w() - 8, rowH - 2);
@@ -501,12 +505,27 @@ public final class SkyBzUi {
                 ui.textRight(Format.signed(f.expectedProfit()), cx + 66, row.y() + 3, t.signed(f.expectedProfit()));
                 ui.textRight("expected", cx + 66, row.y() + 13, t.textFaint);
                 if (actions && "buying".equals(f.state()) && !f.stopBuying()) {
-                    if (ui.button("stop:" + f.id(), new Rect(row.right() - 70, row.y() + 4, 68, 16), "Stop buying", Ui.Style.SECONDARY)) {
+                    if (ui.button("stop:" + f.id(), new Rect(row.right() - 130, row.y() + 4, 68, 16), "Stop buying", Ui.Style.SECONDARY)) {
                         say("Stopping " + name(f.productId()) + "...");
                         ctx.client.cancelFlip(f.id(), name(f.productId())).thenAccept(this::say);
                     }
                 }
-                if (ui.hovered(row) && !(actions && ui.hovered(new Rect(row.right() - 70, row.y(), 70, rowH)))) {
+                if (actions) {
+                    // Forget: off the record, nothing done in game (an insta-sell SkyBz did not see). Two clicks.
+                    boolean asking = f.id().equals(forgetAsk) && now - forgetAskAt < 4000;
+                    if (ui.button("forget:" + f.id(), new Rect(row.right() - 58, row.y() + 4, 56, 16), asking ? "Sure?" : "Forget",
+                            asking ? Ui.Style.DANGER : Ui.Style.SECONDARY)) {
+                        if (asking) {
+                            forgetAsk = null;
+                            say("Forgetting " + name(f.productId()) + "...");
+                            ctx.client.forgetFlip(f.id(), name(f.productId())).thenAccept(this::say);
+                        } else {
+                            forgetAsk = f.id();
+                            forgetAskAt = now;
+                        }
+                    }
+                }
+                if (ui.hovered(row) && !(actions && ui.hovered(new Rect(row.right() - 132, row.y(), 132, rowH)))) {
                     List<String> tip = new ArrayList<>();
                     tip.add(name(f.productId()) + (f.paper() ? " (paper)" : ""));
                     tip.add("Open for " + Format.duration(now - f.openedAt()));
@@ -817,8 +836,8 @@ public final class SkyBzUi {
         // Left: what the executor (in SkyCoord) reports through the engine.
         int y = leftCol.y();
         y = heading(leftCol, y, "EXECUTOR (IN SKYCOORD)");
-        for (String line : ui.wrap("SkyCoord runs the executor, its limits, the staff check and the breaks. F8 Assist, F9 Auto, F10 off, or "
-                + "/skyexec; its settings are in config/skycoord/bazaar.json.", leftCol.w())) {
+        for (String line : ui.wrap("SkyCoord runs the executor, its limits, the staff check and the breaks: F8 arms it, F10 stops everything, "
+                + "F9 opens SkyCoord's menu (its settings are there).", leftCol.w())) {
             ui.text(line, leftCol.x(), y, t.textFaint);
             y += 10;
         }

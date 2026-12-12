@@ -215,7 +215,7 @@ public final class Hud {
         }
         int lineH = 14;
         int blockH = lines.size() * lineH;
-        int y0 = (bottom ? ch - margin - blockH : margin) + ctx.config.hudOffsetY;
+        int y0 = (bottom ? ch - margin - blockH : right ? Math.max(margin, ctx.reservedTopRight + 4) : margin) + ctx.config.hudOffsetY;
         y0 = Math.max(0, Math.min(ch - blockH, y0));
         int y = y0;
         for (List<Chip> line : lines) {

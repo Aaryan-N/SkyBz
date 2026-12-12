@@ -45,6 +45,8 @@ public final class ClientContext {
      * sounds all go on, so a fill or sale while asleep is recorded and shown. False without SkyCoord.
      */
     public volatile boolean dormant;
+    /** GUI pixels at the top of the top-right corner that SkyCoord's status panel takes (0 without it). */
+    public volatile int reservedTopRight;
 
     /** SkyCoord's master look in place of this mod's own theme, HUD scale and sounds; null without SkyCoord. */
     public volatile Look look;

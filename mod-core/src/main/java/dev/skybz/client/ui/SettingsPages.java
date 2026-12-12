@@ -366,8 +366,8 @@ final class SettingsPages {
         f.value("Used today", Format.coins(ctx.dailyUsed(System.currentTimeMillis())) + " of " + Format.coins(c.dailyLimitCoins)
                 + " (orders set up while the game was open; resets at midnight GMT)", ui.t.text);
 
-        f.section("KEYS", "Options > Controls > SkyBz. Start/pause and the kill switch work inside menus too; the executor keys are SkyCoord's.");
-        f.note("Open this window: Right Control · Executor off: F10 · Trading: F7 · Assist: F8 · Auto: F9 · Manage Orders: O", ui.t.textDim);
+        f.section("KEYS", "Options > Controls > SkyBz. Start/pause and the kill switch work inside menus too; the executor's keys are SkyCoord's.");
+        f.note("Open this window: Right Control · Trading: F7 · Manage Orders: O · SkyCoord: F8 arm, F9 menu, F10 stop everything", ui.t.textDim);
         f.note("Also: " + String.join(" · ", java.util.Arrays.stream(Hotkeys.Action.values()).map(k -> k.description).toList()), ui.t.textFaint);
 
         float newScale = "Auto".equals(scale) ? 0f : (float) Double.parseDouble(scale);
