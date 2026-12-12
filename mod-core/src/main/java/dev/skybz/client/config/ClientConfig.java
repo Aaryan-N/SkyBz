@@ -55,6 +55,8 @@ public final class ClientConfig {
     public boolean hudShowActivity = true;
     public boolean hudShowWatchlist = true;
     public float hudScale = 1.0f;
+    /** SkyCoord runs the breaks: this mod's own rest cycle stays off (breaks SkyCoord asks for still run). Not saved. */
+    public transient boolean restCycleHeld;
     /** Moves the HUD from its corner, in GUI pixels. */
     public int hudOffsetX = 0;
     public int hudOffsetY = 0;

@@ -63,7 +63,8 @@ public final class Api {
     public record Risk(double budgetCap, double perItemCap, double dailyBuyCap, int maxOpenOrders, double minMargin, double maxRisk,
             List<String> blacklist, List<String> whitelist) {}
 
-    public record Manager(Control control, List<OpenFlip> open, double committed, int slots, int slotsUsed, double placedToday, Risk risk) {}
+    public record Manager(Control control, List<OpenFlip> open, double committed, int slots, int slotsUsed, double placedToday, Risk risk,
+            boolean buyingDone) {}
 
     public record Paper(double purse, double locked, double inventory, double equity, double startedWith) {}
 

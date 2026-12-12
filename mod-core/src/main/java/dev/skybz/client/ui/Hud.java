@@ -59,9 +59,9 @@ public final class Hud {
         if (!panel && toasts.isEmpty()) {
             return;
         }
-        ui.begin(c, Theme.of(ctx.config.theme, false, false), -1, -1, now);
+        ui.begin(c, ctx.theme(), -1, -1, now);
         try {
-            float s = ctx.config.hudScale;
+            float s = ctx.hudScale();
             int cw = Math.round(c.width() / s);
             int ch = Math.round(c.height() / s);
             c.pushScale(s, 0, 0);
@@ -162,7 +162,7 @@ public final class Hud {
         if (n == 0) {
             return 0;
         }
-        float s = ctx.config.hudScale;
+        float s = ctx.hudScale();
         int guiH = Math.round(ch * s);
         int bottom = guiH / 2 + n * 9 / 3 + 1;
         return Math.min(ch, Math.round((bottom + 6) / s));

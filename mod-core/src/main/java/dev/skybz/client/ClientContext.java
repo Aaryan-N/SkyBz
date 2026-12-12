@@ -42,6 +42,36 @@ public final class ClientContext {
     public volatile dev.skybz.client.exec.BazaarExecutor executor;
     /** SkyFlip AutoBuy's staff checks and rest cycle around the executor (set by the game). */
     public volatile dev.skybz.client.exec.SessionGuard guard;
+
+    /**
+     * SkyCoord gave the game to the other side: SkyBz behaves as if not installed (no HUD, panels, chat lines, chat
+     * filters or sounds, executor kept off). False without SkyCoord.
+     */
+    public volatile boolean dormant;
+
+    /** SkyCoord's master look in place of this mod's own theme, HUD scale and sounds; null without SkyCoord. */
+    public volatile Look look;
+
+    /** What SkyCoord sets for every mod (names follow SkyFlip). */
+    public record Look(String theme, boolean highContrast, boolean colorblindSafe, boolean reducedMotion, float hudScale, boolean sounds) {}
+
+    /** The theme to draw with: SkyCoord's when it sets one, else the player's own. */
+    public dev.skybz.client.ui.Theme theme() {
+        Look l = look;
+        return l == null ? dev.skybz.client.ui.Theme.of(config.theme, false, false)
+                : dev.skybz.client.ui.Theme.of(l.theme(), l.highContrast(), l.colorblindSafe());
+    }
+
+    public float hudScale() {
+        Look l = look;
+        return l == null ? config.hudScale : l.hudScale();
+    }
+
+    /** Sounds allowed (SkyCoord's master switch; each sound's own setting still applies). */
+    public boolean soundsOn() {
+        Look l = look;
+        return !dormant && (l == null || l.sounds());
+    }
     public volatile dev.skybz.client.exec.ExecutorLink link;
     /** Price alerts and their inbox. */
     public final dev.skybz.client.bazaar.PriceAlerts alerts = new dev.skybz.client.bazaar.PriceAlerts();

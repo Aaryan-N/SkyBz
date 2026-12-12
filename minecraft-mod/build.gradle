@@ -19,6 +19,10 @@ dependencies {
     implementation project(':shared')
     include project(':mod-core')
     include project(':shared')
+
+    // SkyCoord's participant API (github.com/Aaryan-N/SkyCoord, api/): compile only. At runtime its classes come from
+    // the SkyCoord mod, and only SkyCoord loads SkyCoordBridge, so SkyBz runs unchanged without it.
+    compileOnly files('libs/skycoord-api-0.1.0.jar')
 }
 
 processResources {

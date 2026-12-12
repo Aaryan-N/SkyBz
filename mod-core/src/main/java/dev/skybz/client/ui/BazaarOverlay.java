@@ -369,7 +369,7 @@ public final class BazaarOverlay {
     List<Line> build(long now) {
         lines.clear();
         if (ui.t == null) {
-            ui.t = Theme.of(ctx.config.theme, false, false);
+            ui.t = ctx.theme();
         }
         Theme t = ui.t;
         switch (kind) {
@@ -771,7 +771,7 @@ public final class BazaarOverlay {
         if (!active() || !ctx.config.overlayPanel) {
             return;
         }
-        ui.begin(c, Theme.of(ctx.config.theme, false, false), -1, -1, now);
+        ui.begin(c, ctx.theme(), -1, -1, now);
         try {
             List<Line> list = build(now);
             if (list.isEmpty()) {

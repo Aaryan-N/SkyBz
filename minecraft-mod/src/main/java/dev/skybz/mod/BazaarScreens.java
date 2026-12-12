@@ -44,7 +44,7 @@ final class BazaarScreens {
 
     void register() {
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
-            if (!(screen instanceof AbstractContainerScreen<?> cs)) {
+            if (!(screen instanceof AbstractContainerScreen<?> cs) || ctx.dormant) {
                 return;
             }
             long[] seen = {0};
@@ -75,7 +75,7 @@ final class BazaarScreens {
         });
         ItemTooltipCallback.EVENT.register((stack, context, flag, lines) -> safely(() -> {
             AbstractContainerScreen<?> cs = current;
-            if (cs == null || Minecraft.getInstance().gui.screen() != cs) {
+            if (cs == null || ctx.dormant || Minecraft.getInstance().gui.screen() != cs) {
                 return;
             }
             Slot slot = hoveredSlot(cs);

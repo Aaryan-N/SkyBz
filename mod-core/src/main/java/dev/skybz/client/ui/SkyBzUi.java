@@ -160,7 +160,7 @@ public final class SkyBzUi {
     // --- frame ----------------------------------------------------------------------------------------------------
 
     public void render(Canvas c, double mx, double my, long now) {
-        ui.begin(c, Theme.of(ctx.config.theme, false, false), mx, my, now);
+        ui.begin(c, ctx.theme(), mx, my, now);
         try {
             draw(c, now);
         } finally {

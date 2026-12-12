@@ -51,6 +51,8 @@ public final class SessionGuard {
     private boolean offForBreak;
     private int islandTries;
     private long transferExpectedAt = Long.MIN_VALUE / 2;
+    /** SkyCoord's staff-check hook (it stops every mod and sounds one alarm); null without SkyCoord. */
+    public volatile Consumer<String> onStaffCheck;
     /** The last staff check seen, for the window. */
     private String lastStaffCheck;
 
@@ -117,7 +119,12 @@ public final class SessionGuard {
         executor.report("staff", "Possible staff check: " + kind.label + ". The executor is OFF until you switch it back on."
                 + (staff.detail().isEmpty() ? "" : " (" + staff.detail() + ")"));
         say.accept("§c§lPossible staff check (" + kind.label + "): executor OFF. §r§cAnswer it yourself; switch the executor back on when it is over.");
-        game.alarm();
+        Consumer<String> hook = onStaffCheck;
+        if (hook != null) {
+            hook.accept(kind.label);
+        } else {
+            game.alarm();
+        }
     }
 
     private void restCycle(long now, ClientConfig c, boolean ready) {

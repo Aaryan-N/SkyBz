@@ -87,6 +87,9 @@ public final class SkyBzMod implements ClientModInitializer {
         });
         guard = new dev.skybz.client.exec.SessionGuard(ctx.executor, () -> ctx.config, ctx.chat::add, new GuardGame(port));
         ctx.guard = guard;
+        // SkyCoord (if installed) gets the context now; nothing changes without it.
+        SkyCoordBridge.ctx = ctx;
+        SkyCoordBridge.wire();
         Hotkeys hotkeys = new Hotkeys(ctx, port::sendCommand);
         new BazaarScreens(ctx).register();
         // Key mappings don't fire while a menu is open, and the executor works in menus: catch the executor keys there
@@ -94,6 +97,9 @@ public final class SkyBzMod implements ClientModInitializer {
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> ScreenKeyboardEvents.beforeKeyPress(screen).register((s, event) -> {
             // The player's own key press in a screen: whatever follows is theirs, not a staff check.
             port.screenInput = true;
+            if (ctx.dormant) {
+                return;
+            }
             if (stop.matches(event)) {
                 stopExecutor();
                 return;
@@ -114,7 +120,7 @@ public final class SkyBzMod implements ClientModInitializer {
             }
         }));
         // Every server line goes to the guard, the executor and the order watch, including lines the chat cleanup hides.
-        ClientReceiveMessageEvents.ALLOW_GAME.register((message, actionBar) -> actionBar
+        ClientReceiveMessageEvents.ALLOW_GAME.register((message, actionBar) -> actionBar || ctx.dormant
                 || !dev.skybz.client.bazaar.ChatFilter.hide(message.getString(), ctx.config.chatHideBazaarProgress, ctx.config.chatHideStashReminders));
         ClientReceiveMessageEvents.GAME.register((message, actionBar) -> onServerLine(message.getString(), actionBar));
         ClientReceiveMessageEvents.GAME_CANCELED.register((message, actionBar) -> onServerLine(message.getString(), actionBar));
@@ -129,6 +135,10 @@ public final class SkyBzMod implements ClientModInitializer {
             }
             while (stop.consumeClick()) {
                 stopExecutor();
+            }
+            // Asleep under SkyCoord: the executor stays off whatever asks for it.
+            if (ctx.dormant && ctx.executor.mode() != dev.skybz.client.exec.BazaarExecutor.Mode.OFF) {
+                ctx.executor.setMode(dev.skybz.client.exec.BazaarExecutor.Mode.OFF);
             }
             try {
                 // Before the executor acts this tick: a staff check stops everything first.
@@ -148,18 +158,20 @@ public final class SkyBzMod implements ClientModInitializer {
             }
             String sound;
             while ((sound = ctx.sounds.poll()) != null) {
-                playSound(sound);
+                if (ctx.soundsOn()) {
+                    playSound(sound);
+                }
             }
             long pings = ctx.executor.assistPings.get();
             if (pings != assistPingsSeen) {
                 assistPingsSeen = pings;
-                if (ctx.config.execAssistSound) {
+                if (ctx.config.execAssistSound && ctx.soundsOn()) {
                     playSound("assist");
                 }
             }
             String line;
             while ((line = ctx.chat.poll()) != null) {
-                if (client.player != null) {
+                if (client.player != null && !ctx.dormant) {
                     client.player.sendSystemMessage(McCompat.chatMessage(line));
                 }
             }
@@ -172,7 +184,7 @@ public final class SkyBzMod implements ClientModInitializer {
 
         HudElementRegistry.attachElementAfter(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath("skybz", "overlay"),
                 (graphics, deltaTracker) -> {
-                    if (SkyBzScreen.isOpen()) {
+                    if (SkyBzScreen.isOpen() || ctx.dormant) {
                         return;
                     }
                     Minecraft mc = Minecraft.getInstance();
@@ -189,7 +201,7 @@ public final class SkyBzMod implements ClientModInitializer {
         // The split dock can stand in for the scoreboard; the game's own then stays hidden (back as soon as the dock
         // steps aside for a menu, or the option is off).
         HudElementRegistry.replaceElement(VanillaHudElements.SCOREBOARD, vanilla -> (graphics, deltaTracker) -> {
-            if (SkyBzScreen.isOpen() || McCompat.menuOpen() || !hud.replacesScoreboard()) {
+            if (ctx.dormant || SkyBzScreen.isOpen() || McCompat.menuOpen() || !hud.replacesScoreboard()) {
                 vanilla.extractRenderState(graphics, deltaTracker);
             }
         });

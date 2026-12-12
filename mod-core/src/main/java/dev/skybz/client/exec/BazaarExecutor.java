@@ -116,6 +116,9 @@ public final class BazaarExecutor {
         return journal;
     }
 
+    /** SkyCoord is handing the game over: finish the command in hand, take no new one. */
+    public volatile boolean holdNew;
+
     public Mode mode() {
         return mode;
     }
@@ -142,7 +145,7 @@ public final class BazaarExecutor {
 
     /** Ready for a new command: switched on, nothing in hand, no answer waiting to be sent, and no menu open. */
     public boolean wantsWork() {
-        return mode != Mode.OFF && job == null && offered.get() == null && results.isEmpty() && idle && skyblock;
+        return mode != Mode.OFF && !holdNew && job == null && offered.get() == null && results.isEmpty() && idle && skyblock;
     }
 
     /** From the network thread. */

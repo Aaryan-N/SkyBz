@@ -190,7 +190,7 @@ public final class RestCycle {
 
     /** @param onIsland on the player's own private island (the scoreboard shows "Your Island") */
     public Action tick(long now,ClientConfig config,boolean session,boolean idle,boolean buying,boolean inWorld,boolean inSkyBlock,boolean onIsland,boolean armed) {
-        if(!config.restCycle&&!manual){cancel("REST CYCLE OFF");return Action.NONE;}
+        if((!config.restCycle||config.restCycleHeld)&&!manual){cancel("REST CYCLE OFF");return Action.NONE;}
         switch(phase) {
             case OFF -> {if(session)flip(now,config);}
             case FLIPPING -> {
