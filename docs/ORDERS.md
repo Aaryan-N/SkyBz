@@ -85,7 +85,7 @@ pays after tax. A flip is one batch of that position.
 | `maxOrderItems` | 71,680 | largest buy order (live: 4,480, two inventories' worth) |
 | `maxNewPerUpdate` | 2 | |
 | `dailyBuyCap` | 15B | coins set up in buy orders **and sell offers** per UTC day, re-bids and re-lists included (Hypixel's limit, reset 00:00 GMT; one order counts at most 1B; Flip Order and instant sells don't count). Paper and live count apart, and the count is saved, so a restart keeps it |
-| `sellReserveShare` | 15 % | share of `dailyBuyCap` kept for sell offers: buying (new orders and re-bids) stops when only this much is left, so what was bought can still be listed and re-listed. A sell offer is listed or re-listed only while the cap has room for it |
+| `sellReserveShare` | 15 % | share of `dailyBuyCap` kept for sell offers: buying (new orders and re-bids) stops when only this much is left, so what was bought can still be listed and re-listed. Reaching it switches to `liquidate` (what is left of every buy order is cancelled, everything bought is sold), and the next UTC day starts buying again by itself (not after a restart: live mode always waits for Start). A sell offer is listed or re-listed only while the cap has room for it |
 
 Invalid values are refused with the reasons.
 

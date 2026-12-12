@@ -135,6 +135,8 @@ pub struct Summary {
     pub slots_used: usize,
     pub committed: f64,
     pub placed_today: f64,
+    /// Buying is over for this UTC day (sell-only): SkyCoord hands the game to the Auction House.
+    pub buying_done: bool,
     pub open: Vec<Flip>,
 }
 
@@ -156,6 +158,9 @@ pub struct Manager {
     /// Live: orders Manage Orders showed at the last (recent) read, orders SkyBz does not know of included. Slots
     /// in use are never counted below it, so it never tries a 22nd order of 21 ("You reached your maximum").
     pub game_orders: Option<usize>,
+    /// The UTC day buying ended because the daily cap was down to the share kept for selling (it then liquidates),
+    /// so the next day can buy again by itself. Not saved: after a restart live mode waits for Start as always.
+    sell_only_day: Option<i64>,
 }
 
 impl Manager {
@@ -175,6 +180,7 @@ impl Manager {
             notice_seq: 0,
             free_slots: None,
             game_orders: None,
+            sell_only_day: None,
         }
     }
 
@@ -265,6 +271,7 @@ impl Manager {
             slots_used: self.slots_used(),
             committed: self.committed(),
             placed_today: self.placed_today,
+            buying_done: self.buying_done(),
             open: self.flips.values().cloned().collect(),
         }
     }
@@ -329,6 +336,11 @@ impl Manager {
         }
         self.control.mode = mode;
         Ok(())
+    }
+
+    /// True when buying is over for this UTC day (the daily cap is down to the share kept for selling).
+    pub fn buying_done(&self) -> bool {
+        self.sell_only_day == Some(self.day) || buy_room(&self.risk, self.placed_today) < self.risk.min_order_coins.max(1.0)
     }
 
     pub fn kill(&mut self, reason: String, now: i64) {
@@ -397,8 +409,26 @@ impl Manager {
     pub fn tick(&mut self, now: i64, snap: &Snapshot, opps: &[Opportunity], purse: f64) -> Vec<Action> {
         let day = now.div_euclid(DAY_MS);
         if day != self.day {
+            let resume = self.sell_only_day.is_some_and(|d| d < day);
             self.day = day;
             self.placed_today = 0.0;
+            self.sell_only_day = None;
+            if resume && !self.control.killed && matches!(self.control.mode, RunMode::Liquidating | RunMode::Stopped) {
+                self.control.mode = RunMode::Running;
+                self.notify(now, "control", None, None, "New UTC day: the daily limit is reset. Buying again".into());
+            }
+        }
+        // Sell-only: the daily cap has no room left for buying (what is left is kept for selling). Liquidate: cancel
+        // what is left of every buy order, sell what was bought, then stop until the limit resets.
+        if self.control.mode == RunMode::Running && buy_room(&self.risk, self.placed_today) < self.risk.min_order_coins.max(1.0) {
+            self.control.mode = RunMode::Liquidating;
+            self.sell_only_day = Some(day);
+            let msg = format!(
+                "Bought its share for today: {:.2}B of the {:.0}B daily cap placed, the rest is kept for selling. Liquidating; buying again after 00:00 GMT",
+                self.placed_today / 1e9,
+                self.risk.daily_buy_cap / 1e9
+            );
+            self.notify(now, "control", None, None, msg);
         }
         let mut out = Vec::new();
         if self.control.killed {
@@ -1806,6 +1836,30 @@ mod tests {
         m.set_placed(0, m.risk.daily_buy_cap - 1_000.0);
         let a = m.tick(200_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
         assert!(!a.iter().any(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })), "{:?}", a);
+    }
+
+    #[test]
+    fn sell_only_liquidates_and_the_next_day_buys_again() {
+        let mut m = live_selling();
+        let cap = m.risk.daily_buy_cap;
+        m.set_placed(0, cap * (1.0 - m.risk.sell_reserve_share));
+        let a = m.tick(200_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
+        assert_eq!(m.control.mode, RunMode::Liquidating, "{:?}", a);
+        assert!(m.buying_done());
+        // Liquidating still re-lists what it holds (the cap keeps room for that).
+        assert!(a.iter().any(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })), "{:?}", a);
+        // The next UTC day: buying again by itself.
+        m.tick(DAY_MS + 1_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
+        assert_eq!(m.control.mode, RunMode::Running);
+        assert!(!m.buying_done());
+    }
+
+    #[test]
+    fn a_stop_by_hand_is_not_undone_the_next_day() {
+        let mut m = live_selling();
+        m.set_mode(RunMode::Stopped).unwrap();
+        m.tick(DAY_MS + 1_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
+        assert_eq!(m.control.mode, RunMode::Stopped);
     }
 
     #[test]
