@@ -56,7 +56,7 @@ pays after tax. A flip is one batch of that position.
    what fitted is listed. With 0 free slots reported, buy claims wait (and the mod refuses them anyway). What
    overflows to the stash is picked up by the mod between commands (`/pickupstash`) once enough slots are free.
 5. **Selling.** One tick below the best sell offer that isn't ours (our other batches don't count), capped at
-   Hypixel's 1B per offer, never below break-even. Undercut → re-list lower (no cap on re-lists), to break-even at most; after
+   Hypixel's 1B per offer, never below break-even. Undercut → re-list lower (no cap on re-lists, but each counts against the daily cap and needs room in it), to break-even at most; after
    `maxSellHours`, down to the stop-loss price.
 6. **Stop-loss.** If the best price we could list at, after tax, is more than `stopLossPct` below what we paid,
    the sell offer is cancelled and the items are sold instantly into the buy orders.
@@ -84,7 +84,8 @@ pays after tax. A flip is one batch of that position.
 | `maxPerProduct` | 2 | batches open at once in one product |
 | `maxOrderItems` | 71,680 | largest buy order (live: 4,480, two inventories' worth) |
 | `maxNewPerUpdate` | 2 | |
-| `dailyBuyCap` | 15B | coins placed in buy orders per UTC day, re-bids included (Hypixel's limit, reset 00:00 GMT; one order counts at most 1B). Paper and live count apart, and the count is saved, so a restart keeps it |
+| `dailyBuyCap` | 15B | coins set up in buy orders **and sell offers** per UTC day, re-bids and re-lists included (Hypixel's limit, reset 00:00 GMT; one order counts at most 1B; Flip Order and instant sells don't count). Paper and live count apart, and the count is saved, so a restart keeps it |
+| `sellReserveShare` | 15 % | share of `dailyBuyCap` kept for sell offers: buying (new orders and re-bids) stops when only this much is left, so what was bought can still be listed and re-listed. A sell offer is listed or re-listed only while the cap has room for it |
 
 Invalid values are refused with the reasons.
 

@@ -6,13 +6,13 @@
 //! someone outbids them, for as long as the spread pays after tax. A flip is one batch of that:
 //! - **Buying**: buy order one tick above the best buy order that isn't ours. Outbid → re-bid, for as long as the
 //!   margin holds (at least `rebid_margin_share` of the margin it opened with), at most once per
-//!   `reprice_interval_seconds` and `max_reprices` times, and while the daily cap has room for it: a re-bid is a new
-//!   buy order to Hypixel and counts against its daily limit again. Not claimed while it fills. Stale, cancelled by
+//!   `reprice_interval_seconds` and `max_reprices` times, and while the daily cap (less the share kept for selling)
+//!   has room for it: a re-bid is a new buy order to Hypixel and counts against its daily limit again. Not claimed while it fills. Stale, cancelled by
 //!   the operator, or risk rose with nothing bought → cancel, and claim what it bought.
 //! - **Filled**: Hypixel's Flip Order turns the filled buy order straight into a sell offer, without claiming the items
 //!   (no inventory needed). If Flip Order is refused, the items are claimed and listed.
 //! - **Selling**: sell offer one tick below the best sell offer that isn't ours, never below break-even. Undercut →
-//!   re-list lower (as often as needed: `max_reprices` caps re-bids only), to break-even at
+//!   re-list lower (no cap on how often, while the daily cap has room), to break-even at
 //!   most; after `max_sell_hours` down to the stop-loss. If the best price we could
 //!   list at falls past the stop-loss, cancel and sell instantly.
 //! - **Done** when everything bought is sold (or nothing was bought).
@@ -36,7 +36,7 @@ pub const MAX_SELL_OFFER_COINS: f64 = 1_000_000_000.0;
 /// Hypixel's daily limit counts at most this much of one order.
 pub const DAILY_LIMIT_PER_ORDER: f64 = 1_000_000_000.0;
 
-/// What placing a buy order worth `coins` takes from Hypixel's daily limit.
+/// What setting up a buy order or sell offer worth `coins` takes from Hypixel's daily limit.
 pub fn daily_limit_cost(coins: f64) -> f64 {
     coins.max(0.0).min(DAILY_LIMIT_PER_ORDER)
 }
@@ -432,17 +432,23 @@ impl Manager {
             let mine = ours.get(&f.product_id).cloned().unwrap_or_default();
             let room = if f.paper { None } else { self.free_slots };
             let waited = f.room_wait;
-            let day_left = (self.risk.daily_buy_cap - self.placed_today).max(0.0);
+            let (buy_left, sell_left) = (buy_room(&self.risk, self.placed_today), sell_room(&self.risk, self.placed_today));
             let asked = out.len();
-            if manage(f, p, opp, &mine, &self.risk, self.flipper, room, day_left, now, &mut out) {
+            if manage(f, p, opp, &mine, &self.risk, self.flipper, room, buy_left, sell_left, now, &mut out) {
                 f.updated_at = now;
                 self.dirty.insert(id.clone());
             }
-            // A re-bid places a new buy order for what is left, at the new price: Hypixel counts it again.
+            // Hypixel counts every order and offer set up: a re-bid or re-list is a new one for what is left, at the
+            // new price. Flip Order and instant sells are not counted.
             for a in &out[asked..] {
-                if let Action::Reprice { side: Side::Buy, price, .. } = a {
-                    self.placed_today += daily_limit_cost(price * f.buy.remaining() as f64);
-                }
+                self.placed_today += match a {
+                    Action::Reprice { side: Side::Buy, price, .. } => daily_limit_cost(price * f.buy.remaining() as f64),
+                    Action::Reprice { side: Side::Sell, order_id, price, .. } => {
+                        f.sells.iter().find(|s| &s.id == order_id).map_or(0.0, |s| daily_limit_cost(price * s.remaining() as f64))
+                    }
+                    Action::Place { side: Side::Sell, price, amount, .. } => daily_limit_cost(price * *amount as f64),
+                    _ => 0.0,
+                };
             }
             let held_back = (f.room_wait && !waited).then(|| f.clone());
             let done = f.state == FlipState::Done;
@@ -594,7 +600,7 @@ impl Manager {
                 .min(r.max_order_items.floor())
                 .min(((r.budget_cap - committed) / price).floor())
                 .min((purse / price).floor())
-                .min(((r.daily_buy_cap - self.placed_today) / price).floor())
+                .min((buy_room(&r, self.placed_today) / price).floor())
                 .min(MAX_ORDER_ITEMS);
             if qty < 1.0 || qty * price < r.min_order_coins {
                 continue;
@@ -916,9 +922,19 @@ fn sell_market(f: &Flip, p: Option<&Product>, opp: Option<&Opportunity>, ours: &
     }
 }
 
-/// One flip's next step. `ours` = every live order of ours on this product (other batches too). `day_left` = coins
-/// the daily cap still allows to be placed (a re-bid needs room for what is left of the order). Returns true when it
-/// changed (an action was asked or its state moved).
+/// Coins of the daily cap buying may still use: all of it but the share kept for sell offers.
+pub fn buy_room(r: &RiskConfig, placed_today: f64) -> f64 {
+    (r.daily_buy_cap * (1.0 - r.sell_reserve_share) - placed_today).max(0.0)
+}
+
+/// Coins of the daily cap sell offers may still use: all of it.
+pub fn sell_room(r: &RiskConfig, placed_today: f64) -> f64 {
+    (r.daily_buy_cap - placed_today).max(0.0)
+}
+
+/// One flip's next step. `ours` = every live order of ours on this product (other batches too). `buy_left` and
+/// `sell_left` = coins the daily cap still allows buy orders and sell offers to set up (a re-bid or re-list needs
+/// room for what is left of the order). Returns true when it changed (an action was asked or its state moved).
 #[allow(clippy::too_many_arguments)]
 pub fn manage(
     f: &mut Flip,
@@ -928,7 +944,8 @@ pub fn manage(
     r: &RiskConfig,
     tax: BazaarFlipper,
     free_slots: Option<i64>,
-    day_left: f64,
+    buy_left: f64,
+    sell_left: f64,
     now: i64,
     out: &mut Vec<Action>,
 ) -> bool {
@@ -946,7 +963,7 @@ pub fn manage(
                 claim(&fid, &pid, s, out);
                 return true;
             }
-            if tend_sells(f, p, opp, ours, r, tax, free_slots, now, out) {
+            if tend_sells(f, p, opp, ours, r, tax, free_slots, sell_left, now, out) {
                 return true;
             }
         }
@@ -986,7 +1003,7 @@ pub fn manage(
                 let floor = r.min_margin.max(r.rebid_margin_share * f.entry_margin);
                 let margin_ok = tax.net_per_item(target, o.sell_at) >= floor * target;
                 // Room left today for the new order (Hypixel would refuse it after the old one is cancelled).
-                let cap_ok = daily_limit_cost(target * b.remaining() as f64) <= day_left;
+                let cap_ok = daily_limit_cost(target * b.remaining() as f64) <= buy_left;
                 if outbid && margin_ok && cap_ok && target <= r.per_item_cap && may_reprice(b) {
                     if short_of_room {
                         f.room_wait = true;
@@ -1025,7 +1042,7 @@ pub fn manage(
             return true;
         }
         f.state = FlipState::Selling;
-        manage(f, p, opp, ours, r, tax, free_slots, day_left, now, out);
+        manage(f, p, opp, ours, r, tax, free_slots, buy_left, sell_left, now, out);
         return true;
     }
     if f.state != FlipState::Selling {
@@ -1070,7 +1087,7 @@ pub fn manage(
             return false; // nobody is buying right now; try again next update
         }
     } else {
-        if tend_sells(f, p, opp, ours, r, tax, free_slots, now, out) {
+        if tend_sells(f, p, opp, ours, r, tax, free_slots, sell_left, now, out) {
             return true;
         }
         if !live.is_empty() {
@@ -1090,7 +1107,9 @@ pub fn slots_for(items: i64) -> i64 {
     (items.max(0) + STACK - 1) / STACK
 }
 
-/// The sell side of a flip: re-list undercut sell offers, and list items held in the inventory. True when it acted.
+/// The sell side of a flip: re-list undercut sell offers, and list items held in the inventory, while the daily cap
+/// has room (`day_left`; Hypixel refuses an offer past its limit, and a re-list's cancel would leave the items in the
+/// inventory). True when it acted.
 #[allow(clippy::too_many_arguments)]
 fn tend_sells(
     f: &mut Flip,
@@ -1100,13 +1119,14 @@ fn tend_sells(
     r: &RiskConfig,
     tax: BazaarFlipper,
     free_slots: Option<i64>,
+    day_left: f64,
     now: i64,
     out: &mut Vec<Action>,
 ) -> bool {
     let (fid, pid) = (f.id.clone(), f.product_id.clone());
     let interval = (r.reprice_interval_seconds * 1000.0) as i64;
     // No cap on re-lists (`max_reprices` is for re-bids): a sell offer that stops following the market sits above it
-    // and holds its coins and slot, and SkyBz counts only buy orders against the daily limit.
+    // and holds its coins and slot. The daily cap (checked below) is what bounds them.
     let may_reprice = |o: &Order| now - o.priced_at >= interval;
     // Re-pricing a sell offer cancels it first, which puts its unsold items back in the inventory: with no room for
     // them they go to the stash, and the new offer (which lists what is in the inventory) cannot be placed.
@@ -1122,7 +1142,8 @@ fn tend_sells(
             let age_h = (now - s.placed_at) as f64 / HOUR_MS;
             let floor = if age_h > r.max_sell_hours { floor_stop } else { floor_even };
             let target = m.max(floor);
-            if target < s.price - TICK / 2.0 && may_reprice(s) && fits(s) {
+            let cap_ok = daily_limit_cost(target * s.remaining() as f64) <= day_left;
+            if target < s.price - TICK / 2.0 && may_reprice(s) && fits(s) && cap_ok {
                 out.push(Action::Reprice { flip_id: fid, order_id: s.id.clone(), product_id: pid, side: Side::Sell, price: target });
                 s.pending = true;
                 return true;
@@ -1135,7 +1156,7 @@ fn tend_sells(
     let most = if f.state == FlipState::Buying { 1 } else { 2 };
     if f.held > 0 && live.len() < most && now >= f.sell_wait_until {
         let price = market.unwrap_or(floor_even).max(floor_even);
-        let mut amount = f.held.min((MAX_SELL_OFFER_COINS / price).floor() as i64);
+        let mut amount = f.held.min((MAX_SELL_OFFER_COINS.min(day_left) / price).floor() as i64);
         if f.list_cap > 0 {
             amount = amount.min(f.list_cap);
             f.list_cap = 0;
@@ -1742,6 +1763,49 @@ mod tests {
             ack(&mut m, &a, now);
         }
         assert_eq!(relists, 5);
+    }
+
+    /// A live flip bought and listed (by Flip Order, which the daily limit doesn't count), ready to be undercut.
+    fn live_selling() -> Manager {
+        let mut m = live_running();
+        let a = m.tick(0, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 0);
+        let f = only_flip(&m);
+        m.on_event(Event::Filled { flip_id: f.id.clone(), order_id: f.buy.id.clone(), amount: f.buy.amount }, 10);
+        let a = m.tick(20, &snap(100.0, 120.0), &[opp(100.1, 119.9)], 1e9);
+        ack(&mut m, &a, 20);
+        assert_eq!(only_flip(&m).state, FlipState::Selling, "{:?}", a);
+        m
+    }
+
+    #[test]
+    fn re_lists_count_against_the_daily_cap() {
+        let mut m = live_selling();
+        let before = m.placed().1;
+        let a = m.tick(200_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
+        let Some(Action::Reprice { side: Side::Sell, price, .. }) = a.iter().find(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })) else {
+            panic!("{:?}", a)
+        };
+        let left = only_flip(&m).sells.iter().find(|s| s.live()).unwrap().remaining() as f64;
+        assert!((m.placed().1 - before - price * left).abs() < 1e-6, "{} → {}", before, m.placed().1);
+    }
+
+    #[test]
+    fn buying_stops_at_the_sell_reserve_and_selling_goes_on() {
+        let mut m = live_selling();
+        let cap = m.risk.daily_buy_cap;
+        m.set_placed(0, cap * (1.0 - m.risk.sell_reserve_share) + 1.0);
+        let a = m.tick(200_000, &snap(100.0, 115.0), &[opp(100.1, 114.9), Opportunity { product_id: "OTHER".into(), ..opp(100.1, 114.9) }], 1e9);
+        assert!(a.iter().any(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })), "{:?}", a);
+        assert!(!a.iter().any(|x| matches!(x, Action::Place { side: Side::Buy, .. })), "{:?}", a);
+    }
+
+    #[test]
+    fn no_re_list_without_room_in_the_daily_cap() {
+        let mut m = live_selling();
+        m.set_placed(0, m.risk.daily_buy_cap - 1_000.0);
+        let a = m.tick(200_000, &snap(100.0, 115.0), &[opp(100.1, 114.9)], 1e9);
+        assert!(!a.iter().any(|x| matches!(x, Action::Reprice { side: Side::Sell, .. })), "{:?}", a);
     }
 
     #[test]

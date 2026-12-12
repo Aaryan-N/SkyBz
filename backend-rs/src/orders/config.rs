@@ -76,9 +76,12 @@ pub struct RiskConfig {
     pub rebid_margin_share: f64,
     /// New flips opened per market update at most.
     pub max_new_per_update: u32,
-    /// Coins placed in buy orders per day, re-bids included (Hypixel's limit is 15B, counted when an order is placed,
-    /// reset at 00:00 GMT).
+    /// Coins placed in buy orders and sell offers per day, re-bids and re-lists included (Hypixel's limit is 15B,
+    /// counted when an order or offer is set up, reset at 00:00 GMT; Flip Order and instant sells don't count).
     pub daily_buy_cap: f64,
+    /// Share of the daily cap kept for sell offers: buying stops when only this much is left, so what was bought can
+    /// still be listed and re-listed until the limit resets.
+    pub sell_reserve_share: f64,
     /// Turn filled buy orders into sell offers with Hypixel's Flip Order instead of claiming and relisting.
     pub use_flip_order: bool,
     /// Positions open at once in one product: a new buy order can go up while earlier batches are still selling.
@@ -110,6 +113,7 @@ impl Default for RiskConfig {
             rebid_margin_share: 0.7,
             max_new_per_update: 2,
             daily_buy_cap: 15_000_000_000.0,
+            sell_reserve_share: 0.15,
             use_flip_order: true,
             max_per_product: 2,
             max_order_items: 71_680.0,
@@ -143,6 +147,7 @@ impl RiskConfig {
             rebid_margin_share: 0.7,
             max_new_per_update: 1,
             daily_buy_cap: 100_000_000.0,
+            sell_reserve_share: 0.15,
             use_flip_order: true,
             max_per_product: 2,
             max_order_items: 4_480.0,
@@ -185,6 +190,9 @@ impl RiskConfig {
         }
         if !(0.0..1.0).contains(&self.min_margin) {
             p.push("minMargin must be between 0 and 1".into());
+        }
+        if !(0.0..=0.9).contains(&self.sell_reserve_share) {
+            p.push("sellReserveShare must be between 0 and 0.9".into());
         }
         if !(0.0..=1.0).contains(&self.rebid_margin_share) {
             p.push("rebidMarginShare must be between 0 and 1".into());
@@ -270,9 +278,17 @@ mod tests {
 
     #[test]
     fn bad_values_are_explained() {
-        let r = RiskConfig { per_item_cap: 2e8, stop_loss_pct: 0.0, daily_buy_cap: 2e10, rebid_margin_share: 1.5, ..RiskConfig::default() };
+        let r = RiskConfig {
+            per_item_cap: 2e8,
+            stop_loss_pct: 0.0,
+            daily_buy_cap: 2e10,
+            rebid_margin_share: 1.5,
+            sell_reserve_share: 1.0,
+            ..RiskConfig::default()
+        };
         let p = r.validate();
         assert!(p.iter().any(|s| s.contains("rebidMarginShare")));
+        assert!(p.iter().any(|s| s.contains("sellReserveShare")));
         assert!(p.contains(&"perItemCap cannot be above budgetCap".to_string()));
         assert!(p.contains(&"stopLossPct must be between 0.01 and 0.9".to_string()));
         assert!(p.iter().any(|s| s.contains("15B")));

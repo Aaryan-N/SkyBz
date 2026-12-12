@@ -434,7 +434,7 @@ function viewOverview(first) {
     ${tile("Profit today", coins(day.profit, true), `${day.flips || 0} flips sold`, signClass(day.profit))}
     ${tile("Profit 7 days", coins(week.profit, true), `${week.flips || 0} flips`, signClass(week.profit))}
     ${tile("Win rate", all.flips ? Math.round((all.wins / all.flips) * 100) + "%" : "—", `${all.flips || 0} flips all time`)}
-    ${tile("Bought today", coins(m.placedToday), `of ${coins(m.risk.dailyBuyCap)} daily cap`)}`);
+    ${tile("Placed today", coins(m.placedToday), `of ${coins(m.risk.dailyBuyCap)} daily cap`)}`);
   const eq = (S.profit && S.profit.equity) || [];
   lineChart($("#ov-equity"), eq.map((x) => ({ t: x.at, v: x.total })), { height: 200, empty: "Equity is recorded every 5 minutes while the backend runs. Check back soon." });
   $("#ov-eq-note").textContent = eq.length ? `${eq.length} snapshots` : "";
@@ -803,7 +803,8 @@ const SETTINGS = [
   ["Budget and caps", [
     ["budgetCap", "coins", "Budget cap", "Most coins tied up at once: live buy orders plus the cost of unsold items.", true],
     ["perItemCap", "coins", "Per-item cap", "Most coins in one product.", true],
-    ["dailyBuyCap", "coins", "Daily buy cap", "Coins placed in buy orders per day, re-bids included (Hypixel's limit is 15B).", true],
+    ["dailyBuyCap", "coins", "Daily cap", "Coins set up in buy orders and sell offers per day, re-bids and re-lists included (Hypixel's limit is 15B; Flip Order doesn't count).", true],
+    ["sellReserveShare", "pct", "Kept for selling", "Share of the daily cap buying leaves for sell offers, so what was bought can still be listed.", false],
     ["maxOpenOrders", "int", "Max open orders", "Also capped by your Bazaar Flipper slots (14 / 21 / 28).", true],
     ["minOrderCoins", "coins", "Smallest order", "Buy orders worth less than this are skipped.", false],
   ]],

@@ -8,7 +8,8 @@ from . import fmt
 SETTINGS = {
     "budgetCap": ("coins", "Budget cap (coins tied up at once)", True),
     "perItemCap": ("coins", "Per-item cap", True),
-    "dailyBuyCap": ("coins", "Daily buy cap", True),
+    "dailyBuyCap": ("coins", "Daily cap (buy orders and sell offers)", True),
+    "sellReserveShare": ("pct", "Share of the daily cap kept for selling", False),
     "maxOpenOrders": ("int", "Max open orders", True),
     "minOrderCoins": ("coins", "Smallest order", False),
     "minMargin": ("pct", "Min margin after tax", False),

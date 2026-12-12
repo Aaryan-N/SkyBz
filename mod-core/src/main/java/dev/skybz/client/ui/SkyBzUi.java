@@ -1253,7 +1253,8 @@ public final class SkyBzUi {
     static final List<Field> STRATEGY = List.of(
             new Field("budgetCap", "Budget in play", Kind.COINS, "Coins tied up at once: buy orders plus unsold items"),
             new Field("perItemCap", "Most per product", Kind.COINS, "Coins in any one product"),
-            new Field("dailyBuyCap", "Most bought per day", Kind.COINS, "Re-bids count too; Hypixel's own limit is 15B a day"),
+            new Field("dailyBuyCap", "Most placed per day", Kind.COINS, "Buy orders and sell offers, re-bids and re-lists too; Hypixel's limit is 15B"),
+            new Field("sellReserveShare", "Kept for selling %", Kind.PCT, "Of the daily cap: buying stops there so what was bought can be listed"),
             new Field("maxOpenOrders", "Order slots", Kind.INT, "Bazaar allows 14, 21 or 28 with Bazaar Flipper"),
             new Field("maxNewPerUpdate", "New flips per update", Kind.INT, "How fast it opens positions (an update is ~20 s)"),
             new Field("minOrderCoins", "Smallest order", Kind.COINS, "Skip orders worth less than this"),

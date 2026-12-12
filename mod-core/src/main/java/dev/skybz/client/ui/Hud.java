@@ -292,7 +292,7 @@ public final class Hud {
                 head.add(kv("Last hour " + Format.signed(hour.profit()), Format.coins(hour.volume()) + " traded", t.signed(hour.profit()), t.textFaint));
             }
             head.add(kv("Purse " + Format.coins(p.purse()), Format.coins(m.committed()) + " in play", t.textDim, t.textDim));
-            head.add(kv("Slots " + m.slotsUsed() + "/" + m.slots(), "bought today " + Format.coins(m.placedToday()), t.textDim, t.textFaint));
+            head.add(kv("Slots " + m.slotsUsed() + "/" + m.slots(), "placed today " + Format.coins(m.placedToday()), t.textDim, t.textFaint));
             double used = ctx.dailyUsed(now);
             double limit = ctx.config.dailyLimitCoins;
             head.add(kv("Daily limit", Format.coins(used) + " / " + Format.coins(limit), t.textDim, used > limit * 0.9 ? t.warning : t.textFaint));
