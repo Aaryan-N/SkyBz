@@ -1,4 +1,4 @@
-// Dependency-free protocol + domain vocabulary of the Minecraft client (the Rust backend in backend-rs speaks the same protocol).
+// Dependency-free protocol + domain vocabulary of the Minecraft client (the Bazaar engine in SkyCoord, engines/bazaar, speaks the same protocol).
 description = 'SkyBz shared protocol, models and Bazaar maths'
 
 dependencies {

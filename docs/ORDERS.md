@@ -1,6 +1,6 @@
 # The order manager
 
-Code: `backend-rs/src/orders/`. The decisions (`manager.rs`) are pure and unit-tested; `engine.rs` runs them on
+Code (in SkyCoord): `engines/bazaar/src/orders/`. The decisions (`manager.rs`) are pure and unit-tested; `engine.rs` runs them on
 every market update (~20 s) and saves the results; `paper.rs` is the simulated exchange and `live.rs` hands
 actions to the in-game executor.
 

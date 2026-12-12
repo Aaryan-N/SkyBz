@@ -9,29 +9,6 @@ permissions:
   contents: read
 
 jobs:
-  backend-rs:
-    name: Rust backend (backend-rs)
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: backend-rs
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: rustfmt
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            backend-rs/target
-          key: cargo-${{ runner.os }}-${{ hashFiles('backend-rs/Cargo.lock') }}
-      - name: Formatting
-        run: cargo fmt --check
-      - name: Build + tests
-        run: cargo test --release --locked
-
   core:
     name: Protocol & client core
     runs-on: ubuntu-latest
@@ -75,17 +52,3 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash scripts/check-secrets.sh
-
-  bot:
-    name: Discord bot
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: bot
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install -r requirements.txt
-      - run: python -m unittest discover -s tests -v

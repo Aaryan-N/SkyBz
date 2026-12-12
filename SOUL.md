@@ -11,7 +11,7 @@ SkyBz is SkyFlip's sibling: a Bazaar flipper built with the same tools, conventi
 
 | Part | Language / libs | Role |
 |---|---|---|
-| `backend-rs/` | Rust 2021, tokio, axum 0.8 (REST + WebSocket), reqwest (rustls), tokio-postgres + deadpool, redis (optional), parking_lot, dashmap, tracing, mimalloc | Polls Hypixel, keeps market state in memory, values items, finds flips, serves `/api/v1` and `/ws/v1`, admin API for Talon, metrics. A separate Cargo project, not part of Gradle. |
+| `engines/bazaar/` in SkyCoord (was `backend-rs/`) | Rust 2021, tokio, axum 0.8 (REST + WebSocket), reqwest (rustls), tokio-postgres + deadpool, redis (optional), parking_lot, dashmap, tracing, mimalloc | Polls Hypixel, keeps market state in memory, values items, finds flips, serves `/api/v1` and `/ws/v1`, admin API for Talon, metrics. A separate Cargo project, not part of Gradle. |
 | `shared/` | Java 21, Gson, no I/O | Wire protocol (`Envelope`, `MessageType`, DTOs), models, filters, fee maths. |
 | `mod-core/` | Java 21, no `net.minecraft.*` imports | The whole client: networking state machine, config, ledger, immediate-mode UI, every page. Tested headless. |
 | `minecraft-mod/` | Java 25, Fabric 26.3 (Loom, Loader 0.19.5, Fabric API 0.161.0+26.3) | Thin adapter: `McCanvas`, screen, HUD, keybinds, `/skyflip` commands. Version-fragile calls isolated in `McCompat`. |
@@ -24,7 +24,7 @@ Build and run:
 
 - Gradle 9.x wrapper checked in; `./gradlew build`; `-Pskyflip.skipMod=true` (or `SKYFLIP_SKIP_MOD=1`) builds
   without downloading Minecraft. Spotless (`removeUnusedImports`, trailing whitespace, final newline) as a CI gate.
-- `cd backend-rs && cargo test` / `cargo fmt --check`; release profile `lto = "thin"`, `codegen-units = 1`.
+- In SkyCoord: `cd engines/bazaar && cargo test` / `cargo fmt --check`; release profile `lto = "thin"`, `codegen-units = 1`.
 - `docker compose up -d` runs backend + PostgreSQL + Redis + Talon; an optional Caddy compose file adds HTTPS.
 - GitHub Actions: CI (Rust, Java core, mod jar, container image), Release (tagged), Security (CodeQL, dependency
   review, `scripts/check-secrets.sh`). Dependabot for Gradle, Actions and Docker.
