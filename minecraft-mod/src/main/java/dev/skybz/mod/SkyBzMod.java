@@ -120,7 +120,7 @@ public final class SkyBzMod implements ClientModInitializer {
             }
         }));
         // Every server line goes to the guard, the executor and the order watch, including lines the chat cleanup hides.
-        ClientReceiveMessageEvents.ALLOW_GAME.register((message, actionBar) -> actionBar || ctx.dormant
+        ClientReceiveMessageEvents.ALLOW_GAME.register((message, actionBar) -> actionBar
                 || !dev.skybz.client.bazaar.ChatFilter.hide(message.getString(), ctx.config.chatHideBazaarProgress, ctx.config.chatHideStashReminders));
         ClientReceiveMessageEvents.GAME.register((message, actionBar) -> onServerLine(message.getString(), actionBar));
         ClientReceiveMessageEvents.GAME_CANCELED.register((message, actionBar) -> onServerLine(message.getString(), actionBar));
@@ -171,7 +171,7 @@ public final class SkyBzMod implements ClientModInitializer {
             }
             String line;
             while ((line = ctx.chat.poll()) != null) {
-                if (client.player != null && !ctx.dormant) {
+                if (client.player != null) {
                     client.player.sendSystemMessage(McCompat.chatMessage(line));
                 }
             }
@@ -184,7 +184,7 @@ public final class SkyBzMod implements ClientModInitializer {
 
         HudElementRegistry.attachElementAfter(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath("skybz", "overlay"),
                 (graphics, deltaTracker) -> {
-                    if (SkyBzScreen.isOpen() || ctx.dormant) {
+                    if (SkyBzScreen.isOpen()) {
                         return;
                     }
                     Minecraft mc = Minecraft.getInstance();

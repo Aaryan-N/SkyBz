@@ -31,6 +31,11 @@ public class Journal {
         this.dir = dir;
     }
 
+    /** The folder the records go in; null for none. */
+    public Path dir() {
+        return dir;
+    }
+
     /** A journal that keeps nothing (tests). */
     public static Journal none() {
         return new Journal(null);

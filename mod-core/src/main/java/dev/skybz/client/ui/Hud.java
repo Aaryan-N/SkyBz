@@ -54,7 +54,8 @@ public final class Hud {
         if (menuOpen) {
             return;
         }
-        boolean panel = ctx.config.hudEnabled && (ctx.config.hudWhenOffline || ctx.client.status == BackendClient.Status.ONLINE);
+        // Asleep under SkyCoord: toasts only (fills, sales, outbids are still news), no panel.
+        boolean panel = !ctx.dormant && ctx.config.hudEnabled && (ctx.config.hudWhenOffline || ctx.client.status == BackendClient.Status.ONLINE);
         List<ClientContext.Toast> toasts = ctx.toasts();
         if (!panel && toasts.isEmpty()) {
             return;

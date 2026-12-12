@@ -44,8 +44,9 @@ public final class ClientContext {
     public volatile dev.skybz.client.exec.SessionGuard guard;
 
     /**
-     * SkyCoord gave the game to the other side: SkyBz behaves as if not installed (no HUD, panels, chat lines, chat
-     * filters or sounds, executor kept off). False without SkyCoord.
+     * SkyCoord gave the game to the other side: SkyBz stops acting (executor kept off, no HUD panel, no Bazaar menu
+     * overlay or click handling) but never stops tracking. Chat, menus, the backend feed, toasts, chat lines and
+     * sounds all go on, so a fill or sale while asleep is recorded and shown. False without SkyCoord.
      */
     public volatile boolean dormant;
 
@@ -70,7 +71,7 @@ public final class ClientContext {
     /** Sounds allowed (SkyCoord's master switch; each sound's own setting still applies). */
     public boolean soundsOn() {
         Look l = look;
-        return !dormant && (l == null || l.sounds());
+        return l == null || l.sounds();
     }
     public volatile dev.skybz.client.exec.ExecutorLink link;
     /** Price alerts and their inbox. */

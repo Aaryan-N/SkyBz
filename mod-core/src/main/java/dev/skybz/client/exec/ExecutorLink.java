@@ -26,10 +26,22 @@ public final class ExecutorLink {
 
     public volatile String lastError;
 
+    /** Unsent observations on disk too: nothing the game showed is lost to a restart while the backend is away. */
+    private final Outbox outbox;
+
     public ExecutorLink(BackendClient client, BazaarExecutor executor, String version) {
         this.client = client;
         this.executor = executor;
         this.version = version;
+        this.outbox = new Outbox(executor.journal().dir());
+        // Left over from the last run: first in line, in their order.
+        java.util.List<Exec.Observation> left = outbox.load();
+        if (!left.isEmpty()) {
+            java.util.List<Exec.Observation> now = new java.util.ArrayList<>(executor.observations);
+            executor.observations.clear();
+            executor.observations.addAll(left);
+            executor.observations.addAll(now);
+        }
     }
 
     public synchronized void start() {
@@ -57,8 +69,9 @@ public final class ExecutorLink {
         }
     }
 
-    /** One round (the thread calls this every half second). */
+    /** One round (the thread calls this every half second): the outbox is saved whether or not the backend answers. */
     public void once(long now) {
+        outbox.save(java.util.List.copyOf(executor.observations));
         try {
             if (now - heartbeatAt >= HEARTBEAT_MS) {
                 heartbeatAt = now;
@@ -94,6 +107,7 @@ public final class ExecutorLink {
                 client.call("POST", "/api/v1/executor/observe", GSON.toJson(ob), Ok.class);
                 executor.observations.remove();
             }
+            outbox.save(java.util.List.copyOf(executor.observations));
             if (executor.wantsWork() && status != null && Boolean.TRUE.equals(status.live()) && status.fault() == null) {
                 Exec.Next next = client.call("GET", "/api/v1/executor/next", null, Exec.Next.class);
                 if (next.command() != null) {

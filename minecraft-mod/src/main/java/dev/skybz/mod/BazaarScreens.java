@@ -44,14 +44,23 @@ final class BazaarScreens {
 
     void register() {
         ScreenEvents.AFTER_INIT.register((client, screen, w, h) -> {
-            if (!(screen instanceof AbstractContainerScreen<?> cs) || ctx.dormant) {
+            if (!(screen instanceof AbstractContainerScreen<?> cs)) {
                 return;
             }
             long[] seen = {0};
+            // Reading the menus (Manage Orders, the stash, the product pages) never stops, asleep or not: it is how
+            // SkyBz keeps track of orders. Asleep only the drawing and the click handling stop.
             ScreenEvents.afterTick(screen).register(s -> safely(() -> tick(cs, seen)));
-            ScreenEvents.afterExtract(screen).register((s, g, mx, my, d) -> safely(() -> draw(cs, g, mx, my)));
+            ScreenEvents.afterExtract(screen).register((s, g, mx, my, d) -> safely(() -> {
+                if (!ctx.dormant) {
+                    draw(cs, g, mx, my);
+                }
+            }));
             ScreenMouseEvents.allowMouseClick(screen).register((s, event) -> {
                 boolean[] allow = {true};
+                if (ctx.dormant) {
+                    return true;
+                }
                 safely(() -> {
                     Slot slot = hoveredSlot(cs);
                     if (slot != null && !(slot.container instanceof Inventory) && current == cs && !slot.getItem().isEmpty()) {
