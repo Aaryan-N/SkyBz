@@ -4,6 +4,10 @@ SkyBz is a Hypixel SkyBlock **Bazaar flipper**: it watches the Bazaar, scores sp
 orders and sell offers for you, in **paper-trading mode by default**. It is SkyFlip's sibling: same stack, same
 conventions, but a completely separate program.
 
+> **Moving to SkyCoord.** The backend now runs as the Bazaar engine in SkyEngine (SkyCoord's `compose.yaml`), the
+> executor is SkyCoord's (`/skyexec`, F8/F9/F10) and the Discord bot is Osprey (`/bz`). This repo keeps the SkyBz mod
+> (overlay, HUD, tracking); `backend-rs/`, `bot/` and `docker-compose.yml` stay only until the switch to SkyEngine.
+
 > **Work in progress.** This README grows feature by feature. See [RESEARCH.md](RESEARCH.md) for the design and
 > [SOUL.md](SOUL.md) for the conventions SkyBz follows.
 
