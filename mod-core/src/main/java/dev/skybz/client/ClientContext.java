@@ -145,6 +145,9 @@ public final class ClientContext {
     }
 
     /** Coins put in Bazaar orders and offers today, as seen in chat (yours and SkyCoord's). */
+    /** The engine's all-time realised profit when this session first read it (null until then): the Session chip. */
+    public volatile Double sessionProfitBase;
+
     public double dailyUsed(long now) {
         return config.dailyDay == day(now) ? config.dailyUsedCoins : 0;
     }

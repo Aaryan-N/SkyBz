@@ -208,6 +208,15 @@ public final class Hud {
         if (day != null) {
             out.add(new Chip("Today ", Format.signed(day.profit()), t.signed(day.profit())));
         }
+        // This session: realised profit since the game launched (the engine's all-time total, from the first reading).
+        Api.Window all = window("all");
+        if (all != null) {
+            if (ctx.sessionProfitBase == null) {
+                ctx.sessionProfitBase = all.profit();
+            }
+            double session = all.profit() - ctx.sessionProfitBase;
+            out.add(new Chip("Session ", Format.signed(session), t.signed(session)));
+        }
         out.add(new Chip("Slots ", m.slotsUsed() + "/" + m.slots(), t.text));
         var x = ExecView.of(o);
         // What needs you.
