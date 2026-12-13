@@ -263,24 +263,29 @@ Hypixel's Bazaar and have not been checked in game yet. First turn on `/skybz ex
 those words live. Then run in **Assist** with the conservative limits for a while before **Auto**.
 
 Steps: start the backend; in game `/skybz exec assist`; on the dashboard (or the window's Executor page, or Go live
-under Osprey's `/bz status`) **Go live**; then **Start**.
+under Osprey's `/bz`) **Go live**; then **Start**.
 
 ## Discord bot
 
-SkyBz's remote control is Osprey's `/bz` group (SkyCoord's `bot/`, set up through SkyCoord's `.env`). It answers
-**only you** (`OSPREY_OWNER_ID`) and anyone on `OSPREY_ALLOWED_USER_IDS`; everyone else is refused and logged. Every
+SkyBz's remote control is Osprey's `/bz` (SkyCoord's `bot/`, set up through SkyCoord's `.env`). Operators only: you
+(`OSPREY_OWNER_ID`), `OSPREY_ALLOWED_USER_IDS`, members with Manage Server and the operator role from `/setup`. Every
 change goes through the engine, which writes it to the audit log with your Discord name. Replies are only visible to
 you.
 
-| Command | What it opens |
+`/bz` opens the dashboard; `page` opens another page and `product` (autocompletes) one product. Every page has an
+"Open a page…" menu.
+
+| Page | What it shows |
 |---|---|
-| `/bz status` | The dashboard: mode, slots, equity, profit today, market age, the executor and its free slots. Buttons: Start / Pause / Stop / **Kill** / Refresh, Go live / Back to paper (going live asks to confirm), Reset kill switch, Resume executor (after checking Manage Orders). An "Open a page…" menu reaches every other page |
-| `/bz market [product] [count]` | The best flips (prices, margin, profit/hour, cycle, risk flags) with a product picker and an "Any product…" search; with a product (autocompletes), its order book, history, full breakdown and warnings |
-| `/bz orders` | Open flips and their orders; "Stop buying on…" (what it bought is still sold); History and Profit buttons |
-| `/bz settings` | Every risk setting: pick one, type the value in a form (raising the budget, caps or order count asks to confirm); Blacklist and Whitelist buttons open lists with Add…, Remove… and Clear |
-| `/bz feed` | In a server: the feed channel, which events are posted, the big-flip threshold and digest hour. In DMs: which alerts come to your DMs |
-| `/bz diagnostic` | Engine version, uptime, database, market poller timings and errors; the audit log |
-| `/bz kill [reason]` | **Kill switch** (asks to confirm): cancel every order and block trading until reset |
+| Dashboard | Mode, slots, equity, profit today, market age, the executor. Start / Pause / Stop / **Kill** (asks to confirm) / Refresh, Liquidate, Reset kill switch, Resume executor |
+| Market | The best flips with a product picker and an "Any product…" search |
+| Open orders | Open flips and their orders; "Stop buying on…" (what it bought is still sold) |
+| History, Profit | Recently finished flips; day, week, month, all time |
+| Settings | Every risk setting: pick one, type the value (raising a limit asks to confirm); Blacklist and Whitelist |
+| Diagnostics | Engine version, uptime, database, poller timings and errors; the audit log |
+
+Where SkyBz posts (with SkyFlip, in one feed) is `/setup`. The game itself (which side has it, arming, screenshots)
+is `/status`.
 
 ## Staying safe
 
