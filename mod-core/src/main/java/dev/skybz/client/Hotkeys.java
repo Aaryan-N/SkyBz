@@ -82,7 +82,7 @@ public final class Hotkeys {
                 }
                 String action = c.running() ? "pause" : "start";
                 ctx.client.control(action, "hotkey").thenAccept(m -> ctx.chat.add(m));
-                return c.running() ? "Pausing: no new flips, open ones keep selling." : "Starting" + (c.dryRun() ? " (paper)." : " (LIVE).");
+                return c.running() ? "Pausing: no new flips, open ones keep selling." : "Starting.";
             }
             case TRADING_STOP -> {
                 if (o == null) {

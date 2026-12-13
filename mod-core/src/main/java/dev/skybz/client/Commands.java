@@ -121,9 +121,9 @@ public final class Commands {
             return List.of("Connecting to " + ctx.config.backendUrl + "...");
         }
         Api.Manager m = o.manager();
-        Api.Paper p = o.paper();
+        Api.Account p = o.account();
         List<String> out = new ArrayList<>();
-        out.add(m.control().label() + (m.control().dryRun() ? " (paper trading)" : " (LIVE)")
+        out.add(m.control().label()
                 + (m.control().killed() && m.control().killReason() != null ? ": " + m.control().killReason() : ""));
         out.add("Equity " + Format.coins(p.equity()) + " (" + Format.signed(p.equity() - p.startedWith()) + "), purse " + Format.coins(p.purse())
                 + ", committed " + Format.coins(m.committed()) + " of " + Format.coins(m.risk().budgetCap()));

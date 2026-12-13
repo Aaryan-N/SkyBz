@@ -114,8 +114,75 @@ public final class Hud {
         }
     }
 
-    /** A status chip: its text and colour. */
-    record Chip(String text, int color) {}
+    /**
+     * A status chip in SkyCoord's style (dark card, thin border): a dim label, the value in its colour, and a status dot
+     * when {@code dot} is set (the dot takes the colour, the value stays plain text).
+     */
+    record Chip(String label, String text, int color, boolean dot) {
+        Chip(String text, int color) {
+            this("", text, color, false);
+        }
+
+        Chip(String label, String text, int color) {
+            this(label, text, color, false);
+        }
+    }
+
+    private int chipWidth(Chip c) {
+        return ui.width(c.label() + c.text()) + 8 + (c.dot() ? 9 : 0);
+    }
+
+    private void drawChip(int x, int y, Chip c) {
+        Theme t = ui.t;
+        ui.panel(new Rect(x, y, chipWidth(c), 11), Theme.alpha(t.overlay, 0.8f), t.border);
+        int tx = x + 4;
+        if (c.dot()) {
+            ui.dot(tx, y + 3, c.color());
+            tx += 9;
+        }
+        if (!c.label().isEmpty()) {
+            ui.text(c.label(), tx, y + 2, t.textDim);
+            tx += ui.width(c.label());
+        }
+        ui.text(c.text(), tx, y + 2, c.dot() ? t.text : c.color());
+    }
+
+    /** SkyBz's mark: a small diamond in the accent colour, then the name. */
+    private int drawBrand(int x, int y) {
+        Theme t = ui.t;
+        int w = ui.width("SkyBz") + 18;
+        ui.panel(new Rect(x, y, w, 11), Theme.alpha(t.overlay, 0.8f), t.border);
+        int cx = x + 7;
+        int cy = y + 5;
+        for (int i = 0; i <= 3; i++) {
+            ui.c.fill(cx - i, cy - 3 + i, cx + i + 1, cy - 2 + i, t.accent);
+            ui.c.fill(cx - i, cy + 3 - i, cx + i + 1, cy + 4 - i, t.accent);
+        }
+        ui.text("SkyBz", x + 14, y + 2, t.text);
+        return w;
+    }
+
+    /**
+     * Today's spend against the daily limit: "Spent today 3.2B / 15B" over a thin meter, accent-coloured, amber from
+     * 90%. Returns its height (0 without a limit).
+     */
+    private int drawSpend(int x, int y, int w, long now) {
+        Theme t = ui.t;
+        double limit = ctx.config.dailyLimitCoins;
+        if (limit <= 0) {
+            return 0;
+        }
+        double used = ctx.dailyUsed(now);
+        double share = used / limit;
+        // SkyCoord's violet, whatever the palette (amber from 90%).
+        int color = share >= 0.9 ? t.warning : 0xFFB57BFF;
+        ui.panel(new Rect(x, y, w, 15), Theme.alpha(t.overlay, 0.8f), t.border);
+        ui.text("Spent today", x + 4, y + 2, t.textDim);
+        String v = Format.coins(used) + " / " + Format.coins(limit);
+        ui.text(v, x + w - 4 - ui.width(v), y + 2, t.text);
+        ui.meter(new Rect(x + 4, y + 11, w - 8, 2), share, color);
+        return 15;
+    }
 
     /** The chips in reading order: what SkyBz is doing, then today's numbers, then anything that needs you. */
     List<Chip> chips(long now) {
@@ -129,30 +196,26 @@ public final class Hud {
                 case OFFLINE -> "Backend offline";
                 default -> "Connecting";
             }, ctx.client.status == BackendClient.Status.CONNECTING ? t.textDim : t.negative));
+            out.set(0, new Chip("", out.get(0).text(), out.get(0).color(), true));
             return out;
         }
         Api.Manager m = o.manager();
         Api.Control ctl = m.control();
         int stateColor = ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning
                 : t.textDim;
-        out.add(new Chip((ctl.dryRun() ? "Paper " : "Live ") + ctl.label().toLowerCase(Locale.ROOT), stateColor));
+        out.add(new Chip("", ctl.label().charAt(0) + ctl.label().substring(1).toLowerCase(Locale.ROOT), stateColor, true));
         Api.Window day = window("day");
         if (day != null) {
-            out.add(new Chip("Today " + Format.signed(day.profit()), t.signed(day.profit())));
+            out.add(new Chip("Today ", Format.signed(day.profit()), t.signed(day.profit())));
         }
-        double used = ctx.dailyUsed(now);
-        if (ctx.config.dailyLimitCoins > 0 && used > 0) {
-            double share = used / ctx.config.dailyLimitCoins;
-            out.add(new Chip("Limit " + Math.min(100, (int) Math.floor(share * 100)) + "%", share >= 0.9 ? t.warning : t.textDim));
-        }
-        out.add(new Chip(m.slotsUsed() + "/" + m.slots() + " slots", t.textDim));
+        out.add(new Chip("Slots ", m.slotsUsed() + "/" + m.slots(), t.text));
         var x = ExecView.of(o);
         // What needs you.
         if (ctl.killed()) {
-            out.add(new Chip("Kill switch on", t.negative));
+            out.add(new Chip("", "Kill switch on", t.negative, true));
         }
         if (x != null && x.freeSlots >= 0 && x.freeSlots < 4) {
-            out.add(new Chip(x.freeSlots + " free slots", t.warning));
+            out.add(new Chip("", x.freeSlots + " free slots", t.warning, true));
         }
         int outbid = 0;
         for (Api.OpenFlip f : m.open()) {
@@ -163,11 +226,11 @@ public final class Hud {
             }
         }
         if (outbid > 0) {
-            out.add(new Chip(outbid + " outbid", t.warning));
+            out.add(new Chip("", outbid + " outbid", t.warning, true));
         }
         Book b = ctx.client.book;
         if (b.lastUpdated > 0 && now - b.lastUpdated > 120_000) {
-            out.add(new Chip("Data " + Format.duration(now - b.lastUpdated) + " old", t.warning));
+            out.add(new Chip("Data ", Format.duration(now - b.lastUpdated) + " old", t.warning));
         }
         return out;
     }
@@ -181,14 +244,15 @@ public final class Hud {
         int margin = 4;
         int maxW = Math.min(cw - 2 * margin, 320);
         List<List<Chip>> lines = new ArrayList<>();
+        Chip brand = new Chip("", "SkyBz", t.accent);
         if (panel) {
             List<Chip> all = new ArrayList<>();
-            all.add(new Chip("\u25C6 SkyBz", t.accent));
+            all.add(brand);
             all.addAll(chips(now));
             List<Chip> line = new ArrayList<>();
             int lw = 0;
             for (Chip c : all) {
-                int w = ui.badgeWidth(c.text()) + 3;
+                int w = (c == brand ? ui.width("SkyBz") + 18 : chipWidth(c)) + 3;
                 if (!line.isEmpty() && lw + w > maxW) {
                     lines.add(line);
                     line = new ArrayList<>();
@@ -201,23 +265,34 @@ public final class Hud {
                 lines.add(line);
             }
         }
-        int lineH = 14;
-        int blockH = lines.size() * lineH;
+        int lineH = 13;
+        int spendW = 150;
+        boolean spend = panel && ctx.config.dailyLimitCoins > 0 && ctx.client.orders != null;
+        int blockH = lines.size() * lineH + (spend ? 17 : 0);
         int y0 = (bottom ? ch - margin - blockH : right ? Math.max(margin, ctx.reservedTopRight + 4) : margin) + ctx.config.hudOffsetY;
         y0 = Math.max(0, Math.min(ch - blockH, y0));
         int y = y0;
         for (List<Chip> line : lines) {
             int lw = 0;
             for (Chip c : line) {
-                lw += ui.badgeWidth(c.text()) + 3;
+                lw += (c == brand ? ui.width("SkyBz") + 18 : chipWidth(c)) + 3;
             }
             int x = (right ? cw - margin - lw + 3 : margin) + ctx.config.hudOffsetX;
             x = Math.max(0, Math.min(cw - lw, x));
             for (Chip c : line) {
-                ui.badge(x, y, c.text(), c.color());
-                x += ui.badgeWidth(c.text()) + 3;
+                if (c == brand) {
+                    x += drawBrand(x, y) + 3;
+                } else {
+                    drawChip(x, y, c);
+                    x += chipWidth(c) + 3;
+                }
             }
             y += lineH;
+        }
+        if (spend) {
+            int sx = (right ? cw - margin - spendW : margin) + ctx.config.hudOffsetX;
+            sx = Math.max(0, Math.min(cw - spendW, sx));
+            y += drawSpend(sx, y, spendW, now) + 2;
         }
         int tw = Math.min(220, cw - 2 * margin);
         int tx = right ? cw - margin - tw : margin;
@@ -345,10 +420,10 @@ public final class Hud {
         Api.Manager m = o.manager();
         Api.Control ctl = m.control();
         out.add(new Row(Row.Kind.HEADER, "SkyBz", "", t.accent, 0, 0, 0, 0, 0));
-        Api.Paper p = o.paper();
+        Api.Account p = o.account();
         double gain = p.equity() - p.startedWith();
         Api.Window day = window("day");
-        out.add(kv(Format.coins(p.equity()) + (ctl.dryRun() ? " paper" : ""), Format.signed(gain), t.text, t.signed(gain)));
+        out.add(kv(Format.coins(p.equity()), Format.signed(gain), t.text, t.signed(gain)));
         out.add(kv(day == null ? "Today -" : "Today " + Format.signed(day.profit()) + " · " + day.flips() + " sold", m.slotsUsed() + "/" + m.slots() + " slots",
                 day == null ? t.textDim : t.signed(day.profit()), t.textDim));
         if (layout >= 1) {
@@ -407,11 +482,11 @@ public final class Hud {
         } else {
             Api.Manager m = o.manager();
             Api.Control ctl = m.control();
-            Api.Paper p = o.paper();
+            Api.Account p = o.account();
             head.add(new Row(Row.Kind.HEADER, "SkyBz", "", t.accent, 0, 0, 0, 0, 0));
             double gain = p.equity() - p.startedWith();
             head.add(section("ACCOUNT"));
-            head.add(kv("Equity " + Format.coins(p.equity()) + (ctl.dryRun() ? " (paper)" : ""), Format.signed(gain), t.text, t.signed(gain)));
+            head.add(kv("Equity " + Format.coins(p.equity()), Format.signed(gain), t.text, t.signed(gain)));
             Api.Window day = window("day");
             Api.Window hour = window("hour");
             head.add(kv(day == null ? "Today -" : "Today " + Format.signed(day.profit()), day == null ? "" : day.flips() + " sold · " + Math.round(
@@ -616,7 +691,7 @@ public final class Hud {
         }
     }
 
-    /** Where a SkyBz order stands against the real book (in paper mode: where it would stand). */
+    /** Where a SkyBz order stands against the real book. */
     private Standing standing(Api.OpenFlip f, Api.Order o, boolean buy) {
         if (o == null) {
             return null;
@@ -777,11 +852,8 @@ public final class Hud {
         }
         Api.Control ctl = o.manager().control();
         int bx = right;
-        String paper = ctl.dryRun() ? "PAPER" : "LIVE";
-        bx -= ui.badgeWidth(paper);
-        ui.badge(bx, y, paper, ctl.dryRun() ? t.warning : t.negative);
         String mode = ctl.label();
-        bx -= ui.badgeWidth(mode) + 3;
+        bx -= ui.badgeWidth(mode);
         ui.badge(bx, y, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning : t.textDim);
     }
 

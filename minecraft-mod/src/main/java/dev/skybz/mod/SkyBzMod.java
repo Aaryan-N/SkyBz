@@ -183,7 +183,7 @@ public final class SkyBzMod implements ClientModInitializer {
                         .then(ClientCommands.argument("value", StringArgumentType.greedyString())
                                 .executes(c -> run(c, commands, sub, StringArgumentType.getString(c, "value")))));
             }
-            for (String page : List.of("orders", "positions", "flips", "market", "watchlist", "myorders", "alerts", "activity", "live",
+            for (String page : List.of("orders", "positions", "flips", "market", "watchlist", "myorders", "alerts", "activity", "stash",
                     "strategy", "hud", "menus", "chat", "settings")) {
                 root.then(ClientCommands.literal(page).executes(c -> {
                     pendingPage = page;

@@ -27,7 +27,7 @@ public final class FakeBackend implements BackendClient.Transport {
         answers.put("/api/v1/market/book", fixture("book"));
         answers.put("/api/v1/config/risk", fixture("risk"));
         answers.put("/api/v1/control", "{\"ok\":true,\"control\":{\"mode\":\"running\",\"killed\":false,\"killReason\":null,"
-                + "\"killedAt\":null,\"dryRun\":true}}");
+                + "\"killedAt\":null}}");
     }
 
     public static String fixture(String name) {

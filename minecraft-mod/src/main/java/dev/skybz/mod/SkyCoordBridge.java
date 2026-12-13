@@ -117,8 +117,20 @@ public final class SkyCoordBridge implements Participant {
             m.put(StatusKeys.SUMMARY, mode + ", " + (mg.open() == null ? 0 : mg.open().size()) + " open, "
                     + String.format(java.util.Locale.ROOT, "%.2fB", mg.placedToday() / 1e9) + " placed today");
         }
-        if (o != null && o.paper() != null) {
-            m.put(StatusKeys.PURSE, o.paper().purse());
+        if (o != null && o.account() != null) {
+            m.put(StatusKeys.PURSE, o.account().purse());
+        }
+        // Realised profit for SkyCoord's performance chips (the engine's figures, kept while it is down).
+        Api.Profit pr = c.client.profit;
+        if (pr != null && pr.windows() != null) {
+            Api.Window day = pr.windows().get("day");
+            Api.Window all = pr.windows().get("all");
+            if (day != null) {
+                m.put(StatusKeys.PROFIT_24H, day.profit());
+            }
+            if (all != null) {
+                m.put(StatusKeys.PROFIT_TOTAL, all.profit());
+            }
         }
         return m;
     }

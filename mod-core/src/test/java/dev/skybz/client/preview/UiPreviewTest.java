@@ -97,18 +97,13 @@ class UiPreviewTest {
     }
 
     @Test
-    void liveStashPageDraws() throws Exception {
+    void stashPageDraws() throws Exception {
         ClientContext ctx = connected("secret-token");
-        // Going live, inventory and stash.
         SkyBzUi ui = new SkyBzUi(ctx);
-        ui.open("live");
+        ui.open("stash");
         Java2DCanvas c = new Java2DCanvas(W, H, 2);
         ui.render(c, 0, 0, System.currentTimeMillis());
-        save(c, "window-live");
-        ui.confirmExec = "live";
-        c = new Java2DCanvas(W, H, 2);
-        ui.render(c, 0, 0, System.currentTimeMillis());
-        save(c, "window-live-confirm");
+        save(c, "window-stash");
     }
 
     @Test

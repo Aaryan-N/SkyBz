@@ -37,7 +37,7 @@ public final class ExecView {
         if (o == null || o.executor() == null || o.executor().mode() == null) {
             return null;
         }
-        return new ExecView(o.executor(), o.manager() != null && o.manager().control() != null && !o.manager().control().dryRun());
+        return new ExecView(o.executor(), true);
     }
 
     public Mode mode() {

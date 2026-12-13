@@ -28,7 +28,7 @@ import java.util.Locale;
  *   <li><b>Market:</b> SkyBz's ranked opportunities, sortable and searchable, with the full scoring of the one picked.
  *   <li><b>My orders:</b> your own orders from Manage Orders, top / matched / outbid.
  *   <li><b>Activity:</b> what the backend did.
- *   <li><b>Live & stash:</b> going live, inventory and stash.
+ *   <li><b>Inventory:</b> free slots, the stash and items waiting to be listed.
  *   <li><b>Strategy:</b> the backend's risk settings (budget, slots, margins, timings), edited and saved.
  *   <li><b>Settings:</b> connection, window, HUD, Bazaar overlays, alerts, tax, and the keys.
  * </ul>
@@ -44,7 +44,7 @@ public final class SkyBzUi {
         MY_ORDERS("My orders", "TRADING"),
         ALERTS("Price alerts", "TRADING"),
         ACTIVITY("Activity", "TRADING"),
-        LIVE("Live & stash", "AUTOMATION"),
+        STASH("Inventory", "AUTOMATION"),
         STRATEGY("Strategy", "AUTOMATION"),
         HUD("HUD", "SETTINGS"),
         OVERLAYS("Bazaar menus", "SETTINGS"),
@@ -69,8 +69,6 @@ public final class SkyBzUi {
     public Page page = Page.OVERVIEW;
     /** The kill switch confirmation is showing. */
     public boolean confirmKill;
-    /** Asking before AUTO mode ("auto") or going live ("live"). */
-    public String confirmExec;
     /** Result of the last command, shown in the footer. */
     volatile String message;
     volatile long messageAt;
@@ -96,7 +94,7 @@ public final class SkyBzUi {
                 case "FLIPS" -> "MARKET";
                 case "RISK" -> "STRATEGY";
                 case "MYORDERS" -> "MY_ORDERS";
-                case "EXECUTOR", "EXEC", "STASH", "INVENTORY" -> "LIVE";
+                case "EXECUTOR", "EXEC", "LIVE", "INVENTORY" -> "STASH";
                 case "BAZAAR", "MENUS" -> "OVERLAYS";
                 case "CHAT", "SOUNDS" -> "NOTIFICATIONS";
                 case "GENERAL", "CONNECTION" -> "SETTINGS";
@@ -111,7 +109,6 @@ public final class SkyBzUi {
             }
         }
         confirmKill = false;
-        confirmExec = null;
         settingsLoaded = false;
         strategyLoaded = false;
         settings.reset();
@@ -119,9 +116,8 @@ public final class SkyBzUi {
 
     /** Escape closes the confirmation first; true when it was handled here. */
     public boolean handleEscape() {
-        if (confirmKill || confirmExec != null) {
+        if (confirmKill) {
             confirmKill = false;
-            confirmExec = null;
             return true;
         }
         return ui.closeDropdowns();
@@ -182,10 +178,6 @@ public final class SkyBzUi {
         Api.Orders o = ctx.client.orders;
         if (o != null) {
             Api.Control ctl = o.manager().control();
-            String paper = ctl.dryRun() ? "PAPER" : "LIVE";
-            right -= ui.badgeWidth(paper);
-            ui.badge(right, head.y() + 6, paper, ctl.dryRun() ? t.warning : t.negative);
-            right -= 4;
             String mode = ctl.label();
             right -= ui.badgeWidth(mode);
             ui.badge(right, head.y() + 6, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning
@@ -252,7 +244,7 @@ public final class SkyBzUi {
             return;
         }
         String problem = problem();
-        if (problem != null && !page.settingsPage() && page != Page.LIVE && page != Page.MY_ORDERS && page != Page.WATCHLIST && page != Page.ALERTS) {
+        if (problem != null && !page.settingsPage() && page != Page.STASH && page != Page.MY_ORDERS && page != Page.WATCHLIST && page != Page.ALERTS) {
             drawProblem(body, problem);
             return;
         }
@@ -264,7 +256,7 @@ public final class SkyBzUi {
             case ACTIVITY -> drawActivity(body, now);
             case WATCHLIST -> drawWatchlist(body);
             case ALERTS -> drawAlerts(body, now);
-            case LIVE -> drawLive(body, now);
+            case STASH -> drawStash(body, now);
             case STRATEGY -> drawStrategy(body);
             case HUD, OVERLAYS, NOTIFICATIONS, SETTINGS -> settings.draw(page, body);
         }
@@ -334,7 +326,7 @@ public final class SkyBzUi {
         Api.Orders o = ctx.client.orders;
         Api.Manager m = o.manager();
         Api.Control ctl = m.control();
-        Api.Paper p = o.paper();
+        Api.Account p = o.account();
 
         // Control banner.
         Rect banner = r.row(0, 26);
@@ -346,7 +338,7 @@ public final class SkyBzUi {
             default -> "Stopped";
         };
         ui.dot(banner.x() + 7, banner.y() + 10, ctl.killed() ? t.negative : ctl.running() ? t.positive : t.warning);
-        ui.text(ui.fit(state + (ctl.dryRun() ? " · paper" : " · LIVE") + (ctl.killed() && ctl.killReason() != null ? ": " + ctl.killReason() : ""),
+        ui.text(ui.fit(state + (ctl.killed() && ctl.killReason() != null ? ": " + ctl.killReason() : ""),
                 banner.w() - 320), banner.x() + 16, banner.y() + 9, t.text);
         int bx = banner.right() - 4;
         bx -= 58;
@@ -519,7 +511,7 @@ public final class SkyBzUi {
                 }
                 if (ui.hovered(row) && !(actions && ui.hovered(new Rect(row.right() - 132, row.y(), 132, rowH)))) {
                     List<String> tip = new ArrayList<>();
-                    tip.add(name(f.productId()) + (f.paper() ? " (paper)" : ""));
+                    tip.add(name(f.productId()));
                     tip.add("Open for " + Format.duration(now - f.openedAt()));
                     tip.add("Expected profit " + Format.signed(f.expectedProfit()));
                     tip.add(f.boughtItems() > 0 ? "Bought " + f.boughtItems() + " at " + Format.price(f.avgCost()) : "Nothing bought yet");
@@ -815,45 +807,21 @@ public final class SkyBzUi {
         ui.endScroll("activity", r, list.size() * rowH);
     }
 
-    // --- live & stash ------------------------------------------------------------------------------------------------
+    // --- inventory & stash ------------------------------------------------------------------------------------------------
 
-    private void drawLive(Rect r, long now) {
+    private void drawStash(Rect r, long now) {
         Theme t = ui.t;
         var x = ExecView.of(ctx.client.orders);
-        int gap = 18;
-        int half = (r.w() - gap) / 2;
-        Rect leftCol = new Rect(r.x(), r.y(), half, r.h());
-        Rect rightCol = new Rect(r.x() + half + gap, r.y(), r.w() - half - gap, r.h());
-
-        int y = leftCol.y();
         Api.Orders o = ctx.client.orders;
-        y = heading(leftCol, y, "TRADING");
-        boolean live = o != null && !o.manager().control().dryRun();
-        if (ui.button("live", new Rect(leftCol.x(), y, 110, 18), live ? "Back to paper" : "Go live...", live ? Ui.Style.SECONDARY : Ui.Style.DANGER)) {
-            if (live) {
-                say("Switching to paper...");
-                ctx.client.control("dryRun", null, true).thenAccept(this::say);
-            } else {
-                confirmExec = "live";
-            }
-        }
-        y += 24;
-        for (String line : ui.wrap(live ? "Real coins. Stop the order manager and let open flips finish before switching back."
-                : "Going live needs: SkyBz stopped, no open flips, SkyCoord armed on the Bazaar (F8), and you in SkyBlock.", leftCol.w())) {
-            ui.text(line, leftCol.x(), y, t.textFaint);
-            y += 10;
-        }
-
-        // Right: inventory and stash.
-        y = rightCol.y();
-        y = heading(rightCol, y, "INVENTORY AND STASH");
+        Rect col = new Rect(r.x(), r.y(), Math.min(r.w(), 420), r.h());
+        int y = heading(col, col.y(), "INVENTORY AND STASH");
         int free = x == null ? -1 : x.freeSlots;
-        y = row(rightCol, y, "Free slots", free < 0 ? "unknown" : free + " of 36", free < 0 ? t.textDim : free == 0 ? t.negative : free < 6 ? t.warning
+        y = row(col, y, "Free slots", free < 0 ? "unknown" : free + " of 36", free < 0 ? t.textDim : free == 0 ? t.negative : free < 6 ? t.warning
                 : t.positive);
-        ui.meter(new Rect(rightCol.x() + 116, y, Math.min(160, rightCol.w() - 120), 3), free < 0 ? 0 : (36 - free) / 36.0, free < 6 ? t.warning : t.accent);
+        ui.meter(new Rect(col.x() + 116, y, Math.min(160, col.w() - 120), 3), free < 0 ? 0 : (36 - free) / 36.0, free < 6 ? t.warning : t.accent);
         y += 8;
         long stash = x == null ? 0 : x.stash;
-        y = row(rightCol, y, "Stash", stash == 0 ? "empty" : stash < 0 ? "some items (count on Hypixel's next reminder)" : stash + " waiting",
+        y = row(col, y, "Stash", stash == 0 ? "empty" : stash < 0 ? "some items (count on Hypixel's next reminder)" : stash + " waiting",
                 stash == 0 ? t.textDim : t.warning);
         int held = 0;
         int waiting = 0;
@@ -865,34 +833,18 @@ public final class SkyBzUi {
                 }
             }
         }
-        y = row(rightCol, y, "To list", held == 0 ? "nothing" : held + " items claimed, listed next", held == 0 ? t.textDim : t.text);
-        y = row(rightCol, y, "In part-filled orders", waiting == 0 ? "nothing" : waiting + " items (" + (waiting + 63) / 64 + " slots if claimed)",
+        y = row(col, y, "To list", held == 0 ? "nothing" : held + " items claimed, listed next", held == 0 ? t.textDim : t.text);
+        y = row(col, y, "In part-filled orders", waiting == 0 ? "nothing" : waiting + " items (" + (waiting + 63) / 64 + " slots if claimed)",
                 t.textDim);
-        if (ui.button("pickStash", new Rect(rightCol.x() + 116, y + 2, 110, 16), "Pick up stash now", Ui.Style.SECONDARY)) {
+        if (ui.button("pickStash", new Rect(col.x() + 116, y + 2, 110, 16), "Pick up stash now", Ui.Style.SECONDARY)) {
             ctx.gameCommand.accept("pickupstash");
             say("Sent /pickupstash");
         }
         y += 24;
         for (String line : ui.wrap("A cancelled or re-bid part-filled buy order claims what it bought into your inventory. SkyBz lists those items "
-                + "straight away, holds re-bids that would overflow (the order keeps filling and is flipped when full) and picks up the stash.", rightCol.w())) {
-            ui.text(line, rightCol.x(), y, t.textFaint);
+                + "straight away, holds re-bids that would overflow (the order keeps filling and is flipped when full) and picks up the stash.", col.w())) {
+            ui.text(line, col.x(), y, t.textFaint);
             y += 10;
-        }
-
-        if (confirmExec != null) {
-            Rect box = new Rect(r.x(), r.bottom() - 52, r.w(), 50);
-            ui.panel(box, t.surfaceRaised, t.negative);
-            String what = "LIVE trading spends real coins, with the live Strategy limits (start small).";
-            ui.textFit(what, box.x() + 10, box.y() + 9, box.w() - 20, t.text);
-            if (ui.button("confirmExec", new Rect(box.x() + 10, box.y() + 26, 130, 18), "Switch to LIVE",
-                    Ui.Style.DANGER)) {
-                say("Switching to live...");
-                ctx.client.control("dryRun", "switched from Minecraft", false).thenAccept(this::say);
-                confirmExec = null;
-            }
-            if (ui.button("cancelExec", new Rect(box.x() + 146, box.y() + 26, 70, 18), "Cancel", Ui.Style.SECONDARY)) {
-                confirmExec = null;
-            }
         }
     }
 
@@ -1291,9 +1243,7 @@ public final class SkyBzUi {
             loadStrategy(risk);
         }
         Api.Orders o = ctx.client.orders;
-        boolean live = o != null && !o.manager().control().dryRun();
-        ui.text("How SkyBz trades. These are the " + (live ? "LIVE" : "paper") + " settings: paper and live each keep their own.", r.x(), r.y(),
-                live ? t.negative : t.textDim);
+        ui.text("How SkyBz trades: these limits apply to real coins.", r.x(), r.y(), t.textDim);
         Rect bar = new Rect(r.x(), r.bottom() - 18, r.w(), 18);
         Rect area = new Rect(r.x(), r.y() + 14, r.w(), r.h() - 14 - 24);
         int labelW = 140;

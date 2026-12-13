@@ -19,7 +19,7 @@ class BackendClientTest {
         Api.OpenFlip f = client.orders.manager().open().get(0);
         assertThat(f.productId()).isEqualTo("ENCHANTED_COPPER_BLOCK");
         assertThat(f.liveSell()).isNotNull();
-        assertThat(client.orders.paper().equity()).isGreaterThan(0);
+        assertThat(client.orders.account().equity()).isGreaterThan(0);
         assertThat(client.flips.flips()).isNotEmpty();
         assertThat(client.profit.windows()).containsKey("day");
         assertThat(client.health.status()).isEqualTo("ok");
