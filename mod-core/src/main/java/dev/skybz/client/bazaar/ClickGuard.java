@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 /**
  * Asks for several clicks before an instant trade in the Bazaar menus (Bazaar Utils' "restriction rules", BtrBz's
  * insta-sell guard): Sell Instantly, Sell Inventory Now, Sell Sacks Now and Buy Instantly. Only for your own clicks
- * (the executor clicks through the game, not the mouse), and only when the click is worth at least the threshold.
+ * (SkyCoord clicks through the game, not the mouse), and only when the click is worth at least the threshold.
  */
 public final class ClickGuard {
     public static final long WINDOW_MS = 2_000;

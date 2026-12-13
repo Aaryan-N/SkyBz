@@ -28,7 +28,7 @@ import java.util.Locale;
  *   <li><b>Market:</b> SkyBz's ranked opportunities, sortable and searchable, with the full scoring of the one picked.
  *   <li><b>My orders:</b> your own orders from Manage Orders, top / matched / outbid.
  *   <li><b>Activity:</b> what the backend did.
- *   <li><b>Executor:</b> mode, what it sees, its limits and pacing, and going live.
+ *   <li><b>Live & stash:</b> going live, inventory and stash.
  *   <li><b>Strategy:</b> the backend's risk settings (budget, slots, margins, timings), edited and saved.
  *   <li><b>Settings:</b> connection, window, HUD, Bazaar overlays, alerts, tax, and the keys.
  * </ul>
@@ -44,7 +44,7 @@ public final class SkyBzUi {
         MY_ORDERS("My orders", "TRADING"),
         ALERTS("Price alerts", "TRADING"),
         ACTIVITY("Activity", "TRADING"),
-        EXECUTOR("Executor", "AUTOMATION"),
+        LIVE("Live & stash", "AUTOMATION"),
         STRATEGY("Strategy", "AUTOMATION"),
         HUD("HUD", "SETTINGS"),
         OVERLAYS("Bazaar menus", "SETTINGS"),
@@ -96,7 +96,7 @@ public final class SkyBzUi {
                 case "FLIPS" -> "MARKET";
                 case "RISK" -> "STRATEGY";
                 case "MYORDERS" -> "MY_ORDERS";
-                case "LIMITS", "PACE", "PACING", "BREAKS", "STAFF", "SAFETY" -> "EXECUTOR";
+                case "EXECUTOR", "EXEC", "STASH", "INVENTORY" -> "LIVE";
                 case "BAZAAR", "MENUS" -> "OVERLAYS";
                 case "CHAT", "SOUNDS" -> "NOTIFICATIONS";
                 case "GENERAL", "CONNECTION" -> "SETTINGS";
@@ -192,13 +192,6 @@ public final class SkyBzUi {
                     : t.textDim);
             right -= 4;
         }
-        var exec = ExecView.of(ctx.client.orders);
-        if (exec != null && exec.mode() != ExecView.Mode.OFF) {
-            String e = "EXEC " + exec.mode();
-            right -= ui.badgeWidth(e);
-            ui.badge(right, head.y() + 6, e, exec.mode() == ExecView.Mode.AUTO ? t.negative : t.warning);
-            right -= 4;
-        }
         String conn = connLabel();
         right -= ui.badgeWidth(conn);
         ui.badge(right, head.y() + 6, conn, ctx.client.status == BackendClient.Status.ONLINE ? t.positive : t.negative);
@@ -259,7 +252,7 @@ public final class SkyBzUi {
             return;
         }
         String problem = problem();
-        if (problem != null && !page.settingsPage() && page != Page.EXECUTOR && page != Page.MY_ORDERS && page != Page.WATCHLIST && page != Page.ALERTS) {
+        if (problem != null && !page.settingsPage() && page != Page.LIVE && page != Page.MY_ORDERS && page != Page.WATCHLIST && page != Page.ALERTS) {
             drawProblem(body, problem);
             return;
         }
@@ -271,7 +264,7 @@ public final class SkyBzUi {
             case ACTIVITY -> drawActivity(body, now);
             case WATCHLIST -> drawWatchlist(body);
             case ALERTS -> drawAlerts(body, now);
-            case EXECUTOR -> drawExecutor(body, now);
+            case LIVE -> drawLive(body, now);
             case STRATEGY -> drawStrategy(body);
             case HUD, OVERLAYS, NOTIFICATIONS, SETTINGS -> settings.draw(page, body);
         }
@@ -391,9 +384,8 @@ public final class SkyBzUi {
                 : t.signed(day.profit()));
         tile(tiles[4], "Last hour", hour == null ? "-" : Format.signed(hour.profit()), hour == null ? "" : hour.flips() + " sold", hour == null
                 ? t.textDim : t.signed(hour.profit()));
-        var x = ExecView.of(ctx.client.orders);
-        tile(tiles[5], "Executor", x == null ? "-" : x.mode().name(), x == null ? "" : ui.fit(x.activity(), tiles[5].w() - 10), x == null
-                || x.mode() == ExecView.Mode.OFF ? t.textDim : t.warning);
+        int freeSlots = m.slots() - m.slotsUsed();
+        tile(tiles[5], "Slots", m.slotsUsed() + "/" + m.slots(), freeSlots + " free", freeSlots == 0 ? t.warning : t.textDim);
 
         int y = r.y() + 76;
         ui.text("Positions (" + m.open().size() + ", " + m.slotsUsed() + "/" + m.slots() + " slots)", r.x(), y, t.textDim);
@@ -823,9 +815,9 @@ public final class SkyBzUi {
         ui.endScroll("activity", r, list.size() * rowH);
     }
 
-    // --- executor -------------------------------------------------------------------------------------------------
+    // --- live & stash ------------------------------------------------------------------------------------------------
 
-    private void drawExecutor(Rect r, long now) {
+    private void drawLive(Rect r, long now) {
         Theme t = ui.t;
         var x = ExecView.of(ctx.client.orders);
         int gap = 18;
@@ -833,39 +825,9 @@ public final class SkyBzUi {
         Rect leftCol = new Rect(r.x(), r.y(), half, r.h());
         Rect rightCol = new Rect(r.x() + half + gap, r.y(), r.w() - half - gap, r.h());
 
-        // Left: what the executor (in SkyCoord) reports through the engine.
         int y = leftCol.y();
-        y = heading(leftCol, y, "EXECUTOR (IN SKYCOORD)");
-        for (String line : ui.wrap("SkyCoord runs the executor, its limits, the staff check and the breaks: F8 arms it, F10 stops everything, "
-                + "F9 opens SkyCoord's menu (its settings are there).", leftCol.w())) {
-            ui.text(line, leftCol.x(), y, t.textFaint);
-            y += 10;
-        }
-        y += 4;
-        if (x == null) {
-            y = row(leftCol, y, "State", ctx.client.orders == null ? "engine not reachable" : "not heard from yet", t.textDim);
-        } else {
-            y = row(leftCol, y, "Mode", x.mode().name(), x.mode() == ExecView.Mode.OFF ? t.textDim : x.mode() == ExecView.Mode.AUTO ? t.negative : t.warning);
-            y = row(leftCol, y, "Doing", x.activity(), t.text);
-            y = row(leftCol, y, "In SkyBlock", x.skyblock ? "yes" : "no", x.skyblock ? t.positive : t.negative);
-            y = row(leftCol, y, "Cookie Buff", x.cookie == null ? "can't read the tab list" : x.cookie ? "active" : "not active",
-                    Boolean.TRUE.equals(x.cookie) ? t.positive : Boolean.FALSE.equals(x.cookie) ? t.negative : t.textDim);
-            y = row(leftCol, y, "Purse", x.purse == null ? "not shown in the sidebar" : Format.coins(x.purse), t.text);
-            y = row(leftCol, y, "Engine", Boolean.TRUE.equals(x.live()) ? "LIVE (" + (x.queued() == null ? 0 : x.queued()) + " queued)" : "paper: sends nothing",
-                    Boolean.TRUE.equals(x.live()) ? t.negative : t.textDim);
-            if (x.fault() != null) {
-                ui.text("Fault", leftCol.x(), y + 3, t.negative);
-                ui.textFit(x.fault(), leftCol.x() + 116, y + 3, leftCol.w() - 116 - 78, t.negative);
-                if (ui.button("resume", new Rect(leftCol.right() - 72, y, 72, 16), "Resume", Ui.Style.SECONDARY)) {
-                    say("Clearing the fault...");
-                    ctx.client.control("resumeExecutor", null, null).thenAccept(this::say);
-                }
-                y += 20;
-            }
-        }
-        y += 4;
-        y = heading(leftCol, y, "TRADING");
         Api.Orders o = ctx.client.orders;
+        y = heading(leftCol, y, "TRADING");
         boolean live = o != null && !o.manager().control().dryRun();
         if (ui.button("live", new Rect(leftCol.x(), y, 110, 18), live ? "Back to paper" : "Go live...", live ? Ui.Style.SECONDARY : Ui.Style.DANGER)) {
             if (live) {
@@ -877,7 +839,7 @@ public final class SkyBzUi {
         }
         y += 24;
         for (String line : ui.wrap(live ? "Real coins. Stop the order manager and let open flips finish before switching back."
-                : "Going live needs: SkyBz stopped, no open flips, the executor in Assist or Auto, and you in SkyBlock.", leftCol.w())) {
+                : "Going live needs: SkyBz stopped, no open flips, SkyCoord armed on the Bazaar (F8), and you in SkyBlock.", leftCol.w())) {
             ui.text(line, leftCol.x(), y, t.textFaint);
             y += 10;
         }

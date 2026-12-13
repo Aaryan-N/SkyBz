@@ -21,9 +21,7 @@ public final class Commands {
             "/skybz token <token> - the backend's ADMIN_TOKEN",
             "/skybz url <url> - where the backend runs (default " + dev.skybz.client.config.ClientConfig.DEFAULT_URL + ")",
             "/skybz hud on | off - the on-screen overlay",
-            "/skybz exec - SkyCoord's executor as the engine sees it",
-            "/skybz exec record on | off - log Bazaar menus to config/skybz/menus.log",
-            "The executor is SkyCoord's: F8 arms it, F10 stops everything, F9 opens SkyCoord's menu.");
+            "SkyCoord does the clicking: F8 arms it, F10 stops everything, F9 opens SkyCoord's menu.");
 
     private final ClientContext ctx;
 
@@ -85,9 +83,6 @@ public final class Commands {
                 ctx.save();
                 return List.of("Overlay " + (on ? "on" : "off") + ".");
             }
-            case "exec" -> {
-                return exec(a);
-            }
             default -> {
                 List<String> out = new ArrayList<>();
                 out.add("Unknown command. Try:");
@@ -95,18 +90,6 @@ public final class Commands {
                 return out;
             }
         }
-    }
-
-    private List<String> exec(String a) {
-        var x = ExecView.of(ctx.client.orders);
-        if (x == null) {
-            return List.of("The engine has not heard from SkyCoord's executor yet: press F8 (or /skycoord exec auto) with the Bazaar side playing.");
-        }
-        List<String> out = new ArrayList<>();
-        out.add("SkyCoord executor: " + x.mode() + " - " + x.activity());
-        out.add("Engine: " + (Boolean.TRUE.equals(x.live()) ? "LIVE" : "paper (sends nothing)") + (x.fault() != null ? " - FAULT: " + x.fault() : ""));
-        out.add("Switch it with F8 or /skycoord exec [auto | assist | off]; its settings are in SkyCoord's menu (F9).");
-        return out;
     }
 
     private List<String> send(String action, String reason) {

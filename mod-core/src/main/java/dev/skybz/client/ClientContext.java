@@ -144,7 +144,7 @@ public final class ClientContext {
         return Math.floorDiv(now, 86_400_000L);
     }
 
-    /** Coins put in Bazaar orders and offers today, as seen in chat (yours and the executor's). */
+    /** Coins put in Bazaar orders and offers today, as seen in chat (yours and SkyCoord's). */
     public double dailyUsed(long now) {
         return config.dailyDay == day(now) ? config.dailyUsedCoins : 0;
     }

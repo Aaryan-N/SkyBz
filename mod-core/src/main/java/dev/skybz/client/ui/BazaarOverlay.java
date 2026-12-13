@@ -400,10 +400,8 @@ public final class BazaarOverlay {
         text("Ctrl+Shift+click an item: price history on " + ctx.config.linkSite, t.textFaint);
         Api.Orders o = ctx.client.orders;
         String mode = o == null ? "offline" : o.manager().control().label() + (o.manager().control().dryRun() ? " · paper" : " · LIVE");
-        var x = dev.skybz.client.ExecView.of(ctx.client.orders);
-        String exec = x == null ? "" : " · exec " + x.mode().name().toLowerCase(Locale.ROOT);
         long age = book().lastUpdated == 0 ? -1 : now - book().lastUpdated;
-        text(mode + exec + (age < 0 ? " · no market data" : " · data " + Format.duration(Math.max(0, age)) + " old"), t.textFaint);
+        text(mode + (age < 0 ? " · no market data" : " · data " + Format.duration(Math.max(0, age)) + " old"), t.textFaint);
     }
 
     private void bookLines(Theme t, Book.Product p) {

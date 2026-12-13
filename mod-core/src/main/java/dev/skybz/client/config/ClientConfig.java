@@ -90,7 +90,7 @@ public final class ClientConfig {
     /** Hide the stash reminder sent every minute ("You have 12 materials stashed away!"). The HUD shows the stash. */
     public boolean chatHideStashReminders = false;
 
-    // Protections in the Bazaar menus (your clicks, not SkyCoord's executor's).
+    // Protections in the Bazaar menus (your clicks, not SkyCoord's).
     /** Instant sells (Sell Instantly, Sell Inventory Now, Sell Sacks Now) and instant buys need several clicks. */
     public boolean protectInstant = true;
     /** Clicks needed, within 2 seconds. */

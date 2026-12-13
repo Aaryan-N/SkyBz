@@ -18,17 +18,17 @@ import java.util.Locale;
  *
  * <ul>
  *   <li><b>Compact:</b> state, equity and today's profit, and one line per open position with where its order stands.
- *   <li><b>Normal:</b> adds purse, slots and money in orders, buy and sell progress bars, the executor's line, your own
+ *   <li><b>Normal:</b> adds purse, slots and money in orders, buy and sell progress bars, your own
  *       orders from Manage Orders, and warnings.
  *   <li><b>Detailed:</b> adds prices, cost and expected profit for every position, and the best opportunities.
  *   <li><b>Dock:</b> a full-height panel down one side of the screen (SkyBz runs on a flipping-only account): the
- *       account, every position with prices and queue, the executor, inventory and stash, your orders, the watchlist,
+ *       account, every position with prices and queue, inventory and stash, your orders, the watchlist,
  *       the best opportunities and recent activity, trimmed from the bottom when the screen is short.
  * </ul>
  *
  * <ul>
  *   <li><b>Chips</b> (the default, SkyFlip's way): one line of small status chips in the corner (state, today, the
- *       daily limit, slots, the executor when it is on) and a chip for each thing that needs you (kill switch, executor
+ *       daily limit, slots) and a chip for each thing that needs you (kill switch,
  *       fault, stale data, outbid orders, a full inventory). Everything else lives in the window.
  * </ul>
  *
@@ -147,21 +147,9 @@ public final class Hud {
         }
         out.add(new Chip(m.slotsUsed() + "/" + m.slots() + " slots", t.textDim));
         var x = ExecView.of(o);
-        if (x != null && x.mode() != ExecView.Mode.OFF) {
-            out.add(new Chip("Exec " + x.mode().name().toLowerCase(Locale.ROOT), x.mode() == ExecView.Mode.AUTO ? t.accent : t.warning));
-        }
         // What needs you.
         if (ctl.killed()) {
             out.add(new Chip("Kill switch on", t.negative));
-        }
-        if (x != null && x.fault() != null) {
-            out.add(new Chip("Executor fault", t.negative));
-        }
-        if (!ctl.dryRun() && ctl.running() && (x == null || x.mode() == ExecView.Mode.OFF)) {
-            out.add(new Chip("Executor off", t.warning));
-        }
-        if (x != null && x.mode() != ExecView.Mode.OFF && Boolean.FALSE.equals(x.cookie)) {
-            out.add(new Chip("No Cookie Buff", t.warning));
         }
         if (x != null && x.freeSlots >= 0 && x.freeSlots < 4) {
             out.add(new Chip(x.freeSlots + " free slots", t.warning));
@@ -351,7 +339,6 @@ public final class Hud {
             };
             out.add(new Row(Row.Kind.HEADER, "SkyBz", s, t.accent, ctx.client.status == BackendClient.Status.CONNECTING ? t.textDim : t.negative, 0, 0,
                     0, 0));
-            addExecutor(out, t, layout);
             addWatched(out, t, layout);
             return out;
         }
@@ -385,7 +372,6 @@ public final class Hud {
         } else if (open.isEmpty() && layout >= 1) {
             out.add(text(ctl.running() ? "No positions: waiting for a flip that passes your rules." : "No positions. Start to trade.", t.textFaint));
         }
-        addExecutor(out, t, layout);
         addWatched(out, t, layout);
         if (layout == 2 || ctx.config.hudShowOpportunities) {
             addOpportunities(out, t);
@@ -400,7 +386,7 @@ public final class Hud {
     }
 
     /**
-     * The dock's sections in priority order: account, positions, executor, inventory, your orders, watchlist,
+     * The dock's sections in priority order: account, positions, inventory, your orders, watchlist,
      * opportunities, activity. The split dock puts the first two on the main side and the rest on the other.
      */
     List<List<Row>> dockSections(long now) {
@@ -467,9 +453,6 @@ public final class Hud {
             }
             sections.add(pos);
         }
-        List<Row> exec = new ArrayList<>();
-        addExecutor(exec, t, 2);
-        sections.add(exec);
         List<Row> inv = new ArrayList<>();
         addInventory(inv, t);
         sections.add(inv);
@@ -627,17 +610,6 @@ public final class Hud {
         if (ctl.killed()) {
             out.add(text("KILL SWITCH ON" + (ctl.killReason() == null ? "" : ": " + ctl.killReason()), t.negative));
         }
-        var st = ExecView.of(ctx.client.orders);
-        if (st != null && st.fault() != null) {
-            out.add(text("Executor fault: " + st.fault(), t.negative));
-        }
-        var x = ExecView.of(ctx.client.orders);
-        if (!ctl.dryRun() && x != null && x.mode() == ExecView.Mode.OFF && ctl.running()) {
-            out.add(text("LIVE but the executor is off: nothing is placed.", t.warning));
-        }
-        if (x != null && x.mode() != ExecView.Mode.OFF && Boolean.FALSE.equals(x.cookie)) {
-            out.add(text("No Cookie Buff: the executor can't open the Bazaar here.", t.warning));
-        }
         Book b = ctx.client.book;
         if (b.lastUpdated > 0 && now - b.lastUpdated > 120_000) {
             out.add(text("Market data is " + Format.duration(now - b.lastUpdated) + " old.", t.warning));
@@ -676,25 +648,6 @@ public final class Hud {
             out.add(text(prices, t.textDim));
             String gap = st != null && st.state() == Standing.State.OUTBID ? "  behind " + Format.price(st.gap()) : "";
             out.add(kv("exp " + Format.signed(f.expectedProfit()) + gap, Format.duration(now - f.openedAt()), t.signed(f.expectedProfit()), t.textFaint));
-        }
-    }
-
-    private void addExecutor(List<Row> out, Theme t, int layout) {
-        var x = ExecView.of(ctx.client.orders);
-        if (x == null || !ctx.config.hudShowExecutor || (layout == 0 && x.mode() == ExecView.Mode.OFF)) {
-            return;
-        }
-        out.add(section("EXECUTOR"));
-        int mc = switch (x.mode()) {
-            case OFF -> t.textDim;
-            case ASSIST -> t.warning;
-            case AUTO -> t.negative;
-        };
-        var st = ExecView.of(ctx.client.orders);
-        String q = st == null ? "backend ?" : Boolean.TRUE.equals(st.live()) ? (st.queued() == null ? 0 : st.queued()) + " queued" : "paper";
-        out.add(kv(x.mode().name(), q, mc, t.textDim));
-        if (x.mode() != ExecView.Mode.OFF || layout == 2) {
-            out.add(text(x.activity(), t.textFaint));
         }
     }
 
@@ -830,12 +783,6 @@ public final class Hud {
         String mode = ctl.label();
         bx -= ui.badgeWidth(mode) + 3;
         ui.badge(bx, y, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning : t.textDim);
-        var x = ExecView.of(ctx.client.orders);
-        if (x != null && x.mode() != ExecView.Mode.OFF) {
-            String e = "EXEC " + x.mode();
-            bx -= ui.badgeWidth(e) + 3;
-            ui.badge(bx, y, e, x.mode() == ExecView.Mode.AUTO ? t.negative : t.warning);
-        }
     }
 
     private void drawToast(Rect r, ClientContext.Toast toast, long now) {
