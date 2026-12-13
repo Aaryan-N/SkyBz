@@ -54,6 +54,10 @@ public final class SkyCoordBridge implements Participant {
         ClientContext c = ctx;
         if (c != null) {
             c.dormant = !active;
+            if (active) {
+                // Woken by a hand-over: the engine was just started, so ask it now instead of at the next poll.
+                c.client.refreshSoon();
+            }
         }
     }
 
@@ -70,6 +74,15 @@ public final class SkyCoordBridge implements Participant {
     @Override
     public void resume() {}
 
+    /** Woken by a hand-over: ask the engine now (SkyBz polls on a timer, with no back-off to wait out). */
+    @Override
+    public void reconnect() {
+        ClientContext c = ctx;
+        if (c != null) {
+            c.client.refreshSoon();
+        }
+    }
+
     @Override
     public void emergencyStop(String reason) {}
 
@@ -85,6 +98,8 @@ public final class SkyCoordBridge implements Participant {
         if (c == null) {
             return m;
         }
+        // SkyCoord arms the executor once this says the engine answers (a hand-over waits for it).
+        m.put(StatusKeys.BACKEND, c.client.status == dev.skybz.client.net.BackendClient.Status.ONLINE ? "up" : "down");
         Api.Orders o = c.client.orders;
         if (o != null && o.manager() != null) {
             Api.Manager mg = o.manager();
@@ -102,8 +117,20 @@ public final class SkyCoordBridge implements Participant {
             m.put(StatusKeys.SUMMARY, mode + ", " + (mg.open() == null ? 0 : mg.open().size()) + " open, "
                     + String.format(java.util.Locale.ROOT, "%.2fB", mg.placedToday() / 1e9) + " placed today");
         }
-        if (o != null && o.paper() != null) {
-            m.put(StatusKeys.PURSE, o.paper().purse());
+        if (o != null && o.account() != null) {
+            m.put(StatusKeys.PURSE, o.account().purse());
+        }
+        // Realised profit for SkyCoord's performance chips (the engine's figures, kept while it is down).
+        Api.Profit pr = c.client.profit;
+        if (pr != null && pr.windows() != null) {
+            Api.Window day = pr.windows().get("day");
+            Api.Window all = pr.windows().get("all");
+            if (day != null) {
+                m.put(StatusKeys.PROFIT_24H, day.profit());
+            }
+            if (all != null) {
+                m.put(StatusKeys.PROFIT_TOTAL, all.profit());
+            }
         }
         return m;
     }

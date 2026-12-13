@@ -97,18 +97,13 @@ class UiPreviewTest {
     }
 
     @Test
-    void executorPageDraws() throws Exception {
+    void stashPageDraws() throws Exception {
         ClientContext ctx = connected("secret-token");
-        // The executor runs in SkyCoord: this page shows what the engine last heard from it.
         SkyBzUi ui = new SkyBzUi(ctx);
-        ui.open("executor");
+        ui.open("stash");
         Java2DCanvas c = new Java2DCanvas(W, H, 2);
         ui.render(c, 0, 0, System.currentTimeMillis());
-        save(c, "window-executor");
-        ui.confirmExec = "live";
-        c = new Java2DCanvas(W, H, 2);
-        ui.render(c, 0, 0, System.currentTimeMillis());
-        save(c, "window-executor-confirm");
+        save(c, "window-stash");
     }
 
     @Test

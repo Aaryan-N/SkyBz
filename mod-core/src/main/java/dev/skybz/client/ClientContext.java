@@ -45,6 +45,8 @@ public final class ClientContext {
      * sounds all go on, so a fill or sale while asleep is recorded and shown. False without SkyCoord.
      */
     public volatile boolean dormant;
+    /** GUI pixels at the top of the top-right corner that SkyCoord's status panel takes (0 without it). */
+    public volatile int reservedTopRight;
 
     /** SkyCoord's master look in place of this mod's own theme, HUD scale and sounds; null without SkyCoord. */
     public volatile Look look;
@@ -142,7 +144,10 @@ public final class ClientContext {
         return Math.floorDiv(now, 86_400_000L);
     }
 
-    /** Coins put in Bazaar orders and offers today, as seen in chat (yours and the executor's). */
+    /** Coins put in Bazaar orders and offers today, as seen in chat (yours and SkyCoord's). */
+    /** The engine's all-time realised profit when this session first read it (null until then): the Session chip. */
+    public volatile Double sessionProfitBase;
+
     public double dailyUsed(long now) {
         return config.dailyDay == day(now) ? config.dailyUsedCoins : 0;
     }

@@ -21,10 +21,7 @@ public final class Commands {
             "/skybz token <token> - the backend's ADMIN_TOKEN",
             "/skybz url <url> - where the backend runs (default " + dev.skybz.client.config.ClientConfig.DEFAULT_URL + ")",
             "/skybz hud on | off - the on-screen overlay",
-            "/skybz exec - the executor as the engine sees it (SkyCoord runs it: /skyexec)",
-            "/skybz exec record on | off - log Bazaar menus to config/skybz/menus.log",
-            "/skybz exec maxorder | reserve <coins> - your own limits (the backend can't raise them)",
-            "The executor's stop key (F10, SkyCoord) switches it off at once.");
+            "SkyCoord does the clicking: F8 arms it, F10 stops everything, F9 opens SkyCoord's menu.");
 
     private final ClientContext ctx;
 
@@ -86,9 +83,6 @@ public final class Commands {
                 ctx.save();
                 return List.of("Overlay " + (on ? "on" : "off") + ".");
             }
-            case "exec" -> {
-                return exec(a);
-            }
             default -> {
                 List<String> out = new ArrayList<>();
                 out.add("Unknown command. Try:");
@@ -96,18 +90,6 @@ public final class Commands {
                 return out;
             }
         }
-    }
-
-    private List<String> exec(String a) {
-        var x = ExecView.of(ctx.client.orders);
-        if (x == null) {
-            return List.of("The engine has not heard from the executor. SkyCoord runs it: /skyexec auto, or F9.");
-        }
-        List<String> out = new ArrayList<>();
-        out.add("Executor (SkyCoord): " + x.mode() + " - " + x.activity());
-        out.add("Engine: " + (Boolean.TRUE.equals(x.live()) ? "LIVE" : "paper (sends nothing)") + (x.fault() != null ? " - FAULT: " + x.fault() : ""));
-        out.add("Switch it with /skyexec [auto | assist | off] or F8/F9/F10; settings in config/skycoord/bazaar.json.");
-        return out;
     }
 
     private List<String> send(String action, String reason) {
@@ -139,9 +121,9 @@ public final class Commands {
             return List.of("Connecting to " + ctx.config.backendUrl + "...");
         }
         Api.Manager m = o.manager();
-        Api.Paper p = o.paper();
+        Api.Account p = o.account();
         List<String> out = new ArrayList<>();
-        out.add(m.control().label() + (m.control().dryRun() ? " (paper trading)" : " (LIVE)")
+        out.add(m.control().label()
                 + (m.control().killed() && m.control().killReason() != null ? ": " + m.control().killReason() : ""));
         out.add("Equity " + Format.coins(p.equity()) + " (" + Format.signed(p.equity() - p.startedWith()) + "), purse " + Format.coins(p.purse())
                 + ", committed " + Format.coins(m.committed()) + " of " + Format.coins(m.risk().budgetCap()));

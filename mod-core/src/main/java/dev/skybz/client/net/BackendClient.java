@@ -117,6 +117,20 @@ public final class BackendClient {
         }, 0, ORDERS_EVERY_MS, TimeUnit.MILLISECONDS);
     }
 
+    /** One polling round now, off the caller's thread (after a command, or when SkyCoord wakes SkyBz). */
+    public void refreshSoon() {
+        ScheduledExecutorService p = poller;
+        if (p != null) {
+            p.execute(() -> {
+                try {
+                    pollOnce(System.currentTimeMillis());
+                } catch (RuntimeException e) {
+                    lastError = e.toString();
+                }
+            });
+        }
+    }
+
     public synchronized void stop() {
         if (poller != null) {
             poller.shutdownNow();
@@ -245,7 +259,7 @@ public final class BackendClient {
         return control(action, reason, null);
     }
 
-    /** With a value: dryRun true (paper) or false (live). */
+    /** With an optional value for actions that take one. */
     public CompletableFuture<String> control(String action, String reason, Boolean value) {
         JsonObject body = new JsonObject();
         body.addProperty("action", action);
@@ -260,10 +274,7 @@ public final class BackendClient {
             if (orders != null && r.control() != null) {
                 Api.Manager m = orders.manager();
                 orders = new Api.Orders(new Api.Manager(r.control(), m.open(), m.committed(), m.slots(), m.slotsUsed(), m.placedToday(),
-                        m.risk(), m.buyingDone()), orders.paper(), orders.executor());
-            }
-            if ("dryRun".equals(action) && r.control() != null) {
-                return r.control().dryRun() ? "Back to paper trading" : "LIVE trading is on: press Start when ready";
+                        m.risk(), m.buyingDone()), orders.account(), orders.executor());
             }
             if ("resumeExecutor".equals(action)) {
                 return "Executor fault cleared";
@@ -306,6 +317,18 @@ public final class BackendClient {
         return async(() -> {
             send("POST", "/api/v1/flips/" + encode(flipId) + "/cancel", "{}", JsonObject.class);
             return "Stopped buying " + product;
+        });
+    }
+
+    /**
+     * Forgets one open flip: the engine drops it from its record without doing anything in game (for one you handled
+     * yourself, such as an insta-sell it did not see). Nothing is cancelled or sold.
+     */
+    public CompletableFuture<String> forgetFlip(String flipId, String product) {
+        return async(() -> {
+            send("POST", "/api/v1/flips/" + encode(flipId) + "/forget", "{}", JsonObject.class);
+            refreshSoon();
+            return "Forgot " + product + ": it is off the record";
         });
     }
 

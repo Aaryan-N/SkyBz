@@ -18,17 +18,17 @@ import java.util.Locale;
  *
  * <ul>
  *   <li><b>Compact:</b> state, equity and today's profit, and one line per open position with where its order stands.
- *   <li><b>Normal:</b> adds purse, slots and money in orders, buy and sell progress bars, the executor's line, your own
+ *   <li><b>Normal:</b> adds purse, slots and money in orders, buy and sell progress bars, your own
  *       orders from Manage Orders, and warnings.
  *   <li><b>Detailed:</b> adds prices, cost and expected profit for every position, and the best opportunities.
  *   <li><b>Dock:</b> a full-height panel down one side of the screen (SkyBz runs on a flipping-only account): the
- *       account, every position with prices and queue, the executor, inventory and stash, your orders, the watchlist,
+ *       account, every position with prices and queue, inventory and stash, your orders, the watchlist,
  *       the best opportunities and recent activity, trimmed from the bottom when the screen is short.
  * </ul>
  *
  * <ul>
  *   <li><b>Chips</b> (the default, SkyFlip's way): one line of small status chips in the corner (state, today, the
- *       daily limit, slots, the executor when it is on) and a chip for each thing that needs you (kill switch, executor
+ *       daily limit, slots) and a chip for each thing that needs you (kill switch,
  *       fault, stale data, outbid orders, a full inventory). Everything else lives in the window.
  * </ul>
  *
@@ -114,8 +114,75 @@ public final class Hud {
         }
     }
 
-    /** A status chip: its text and colour. */
-    record Chip(String text, int color) {}
+    /**
+     * A status chip in SkyCoord's style (dark card, thin border): a dim label, the value in its colour, and a status dot
+     * when {@code dot} is set (the dot takes the colour, the value stays plain text).
+     */
+    record Chip(String label, String text, int color, boolean dot) {
+        Chip(String text, int color) {
+            this("", text, color, false);
+        }
+
+        Chip(String label, String text, int color) {
+            this(label, text, color, false);
+        }
+    }
+
+    private int chipWidth(Chip c) {
+        return ui.width(c.label() + c.text()) + 8 + (c.dot() ? 9 : 0);
+    }
+
+    private void drawChip(int x, int y, Chip c) {
+        Theme t = ui.t;
+        ui.panel(new Rect(x, y, chipWidth(c), 11), Theme.alpha(t.overlay, 0.8f), t.border);
+        int tx = x + 4;
+        if (c.dot()) {
+            ui.dot(tx, y + 3, c.color());
+            tx += 9;
+        }
+        if (!c.label().isEmpty()) {
+            ui.text(c.label(), tx, y + 2, t.textDim);
+            tx += ui.width(c.label());
+        }
+        ui.text(c.text(), tx, y + 2, c.dot() ? t.text : c.color());
+    }
+
+    /** SkyBz's mark: a small diamond in the accent colour, then the name. */
+    private int drawBrand(int x, int y) {
+        Theme t = ui.t;
+        int w = ui.width("SkyBz") + 18;
+        ui.panel(new Rect(x, y, w, 11), Theme.alpha(t.overlay, 0.8f), t.border);
+        int cx = x + 7;
+        int cy = y + 5;
+        for (int i = 0; i <= 3; i++) {
+            ui.c.fill(cx - i, cy - 3 + i, cx + i + 1, cy - 2 + i, t.accent);
+            ui.c.fill(cx - i, cy + 3 - i, cx + i + 1, cy + 4 - i, t.accent);
+        }
+        ui.text("SkyBz", x + 14, y + 2, t.text);
+        return w;
+    }
+
+    /**
+     * Today's spend against the daily limit: "Spent today 3.2B / 15B" over a thin meter, accent-coloured, amber from
+     * 90%. Returns its height (0 without a limit).
+     */
+    private int drawSpend(int x, int y, int w, long now) {
+        Theme t = ui.t;
+        double limit = ctx.config.dailyLimitCoins;
+        if (limit <= 0) {
+            return 0;
+        }
+        double used = ctx.dailyUsed(now);
+        double share = used / limit;
+        // SkyCoord's violet, whatever the palette (amber from 90%).
+        int color = share >= 0.9 ? t.warning : 0xFFB57BFF;
+        ui.panel(new Rect(x, y, w, 15), Theme.alpha(t.overlay, 0.8f), t.border);
+        ui.text("Spent today", x + 4, y + 2, t.textDim);
+        String v = Format.coins(used) + " / " + Format.coins(limit);
+        ui.text(v, x + w - 4 - ui.width(v), y + 2, t.text);
+        ui.meter(new Rect(x + 4, y + 11, w - 8, 2), share, color);
+        return 15;
+    }
 
     /** The chips in reading order: what SkyBz is doing, then today's numbers, then anything that needs you. */
     List<Chip> chips(long now) {
@@ -129,42 +196,35 @@ public final class Hud {
                 case OFFLINE -> "Backend offline";
                 default -> "Connecting";
             }, ctx.client.status == BackendClient.Status.CONNECTING ? t.textDim : t.negative));
+            out.set(0, new Chip("", out.get(0).text(), out.get(0).color(), true));
             return out;
         }
         Api.Manager m = o.manager();
         Api.Control ctl = m.control();
         int stateColor = ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning
                 : t.textDim;
-        out.add(new Chip((ctl.dryRun() ? "Paper " : "Live ") + ctl.label().toLowerCase(Locale.ROOT), stateColor));
+        out.add(new Chip("", ctl.label().charAt(0) + ctl.label().substring(1).toLowerCase(Locale.ROOT), stateColor, true));
         Api.Window day = window("day");
         if (day != null) {
-            out.add(new Chip("Today " + Format.signed(day.profit()), t.signed(day.profit())));
+            out.add(new Chip("Today ", Format.signed(day.profit()), t.signed(day.profit())));
         }
-        double used = ctx.dailyUsed(now);
-        if (ctx.config.dailyLimitCoins > 0 && used > 0) {
-            double share = used / ctx.config.dailyLimitCoins;
-            out.add(new Chip("Limit " + Math.min(100, (int) Math.floor(share * 100)) + "%", share >= 0.9 ? t.warning : t.textDim));
+        // This session: realised profit since the game launched (the engine's all-time total, from the first reading).
+        Api.Window all = window("all");
+        if (all != null) {
+            if (ctx.sessionProfitBase == null) {
+                ctx.sessionProfitBase = all.profit();
+            }
+            double session = all.profit() - ctx.sessionProfitBase;
+            out.add(new Chip("Session ", Format.signed(session), t.signed(session)));
         }
-        out.add(new Chip(m.slotsUsed() + "/" + m.slots() + " slots", t.textDim));
+        out.add(new Chip("Slots ", m.slotsUsed() + "/" + m.slots(), t.text));
         var x = ExecView.of(o);
-        if (x != null && x.mode() != ExecView.Mode.OFF) {
-            out.add(new Chip("Exec " + x.mode().name().toLowerCase(Locale.ROOT), x.mode() == ExecView.Mode.AUTO ? t.accent : t.warning));
-        }
         // What needs you.
         if (ctl.killed()) {
-            out.add(new Chip("Kill switch on", t.negative));
-        }
-        if (x != null && x.fault() != null) {
-            out.add(new Chip("Executor fault", t.negative));
-        }
-        if (!ctl.dryRun() && ctl.running() && (x == null || x.mode() == ExecView.Mode.OFF)) {
-            out.add(new Chip("Executor off", t.warning));
-        }
-        if (x != null && x.mode() != ExecView.Mode.OFF && Boolean.FALSE.equals(x.cookie)) {
-            out.add(new Chip("No Cookie Buff", t.warning));
+            out.add(new Chip("", "Kill switch on", t.negative, true));
         }
         if (x != null && x.freeSlots >= 0 && x.freeSlots < 4) {
-            out.add(new Chip(x.freeSlots + " free slots", t.warning));
+            out.add(new Chip("", x.freeSlots + " free slots", t.warning, true));
         }
         int outbid = 0;
         for (Api.OpenFlip f : m.open()) {
@@ -175,11 +235,11 @@ public final class Hud {
             }
         }
         if (outbid > 0) {
-            out.add(new Chip(outbid + " outbid", t.warning));
+            out.add(new Chip("", outbid + " outbid", t.warning, true));
         }
         Book b = ctx.client.book;
         if (b.lastUpdated > 0 && now - b.lastUpdated > 120_000) {
-            out.add(new Chip("Data " + Format.duration(now - b.lastUpdated) + " old", t.warning));
+            out.add(new Chip("Data ", Format.duration(now - b.lastUpdated) + " old", t.warning));
         }
         return out;
     }
@@ -193,14 +253,15 @@ public final class Hud {
         int margin = 4;
         int maxW = Math.min(cw - 2 * margin, 320);
         List<List<Chip>> lines = new ArrayList<>();
+        Chip brand = new Chip("", "SkyBz", t.accent);
         if (panel) {
             List<Chip> all = new ArrayList<>();
-            all.add(new Chip("\u25C6 SkyBz", t.accent));
+            all.add(brand);
             all.addAll(chips(now));
             List<Chip> line = new ArrayList<>();
             int lw = 0;
             for (Chip c : all) {
-                int w = ui.badgeWidth(c.text()) + 3;
+                int w = (c == brand ? ui.width("SkyBz") + 18 : chipWidth(c)) + 3;
                 if (!line.isEmpty() && lw + w > maxW) {
                     lines.add(line);
                     line = new ArrayList<>();
@@ -213,23 +274,34 @@ public final class Hud {
                 lines.add(line);
             }
         }
-        int lineH = 14;
-        int blockH = lines.size() * lineH;
-        int y0 = (bottom ? ch - margin - blockH : margin) + ctx.config.hudOffsetY;
+        int lineH = 13;
+        int spendW = 150;
+        boolean spend = panel && ctx.config.dailyLimitCoins > 0 && ctx.client.orders != null;
+        int blockH = lines.size() * lineH + (spend ? 17 : 0);
+        int y0 = (bottom ? ch - margin - blockH : right ? Math.max(margin, ctx.reservedTopRight + 4) : margin) + ctx.config.hudOffsetY;
         y0 = Math.max(0, Math.min(ch - blockH, y0));
         int y = y0;
         for (List<Chip> line : lines) {
             int lw = 0;
             for (Chip c : line) {
-                lw += ui.badgeWidth(c.text()) + 3;
+                lw += (c == brand ? ui.width("SkyBz") + 18 : chipWidth(c)) + 3;
             }
             int x = (right ? cw - margin - lw + 3 : margin) + ctx.config.hudOffsetX;
             x = Math.max(0, Math.min(cw - lw, x));
             for (Chip c : line) {
-                ui.badge(x, y, c.text(), c.color());
-                x += ui.badgeWidth(c.text()) + 3;
+                if (c == brand) {
+                    x += drawBrand(x, y) + 3;
+                } else {
+                    drawChip(x, y, c);
+                    x += chipWidth(c) + 3;
+                }
             }
             y += lineH;
+        }
+        if (spend) {
+            int sx = (right ? cw - margin - spendW : margin) + ctx.config.hudOffsetX;
+            sx = Math.max(0, Math.min(cw - spendW, sx));
+            y += drawSpend(sx, y, spendW, now) + 2;
         }
         int tw = Math.min(220, cw - 2 * margin);
         int tx = right ? cw - margin - tw : margin;
@@ -351,17 +423,16 @@ public final class Hud {
             };
             out.add(new Row(Row.Kind.HEADER, "SkyBz", s, t.accent, ctx.client.status == BackendClient.Status.CONNECTING ? t.textDim : t.negative, 0, 0,
                     0, 0));
-            addExecutor(out, t, layout);
             addWatched(out, t, layout);
             return out;
         }
         Api.Manager m = o.manager();
         Api.Control ctl = m.control();
         out.add(new Row(Row.Kind.HEADER, "SkyBz", "", t.accent, 0, 0, 0, 0, 0));
-        Api.Paper p = o.paper();
+        Api.Account p = o.account();
         double gain = p.equity() - p.startedWith();
         Api.Window day = window("day");
-        out.add(kv(Format.coins(p.equity()) + (ctl.dryRun() ? " paper" : ""), Format.signed(gain), t.text, t.signed(gain)));
+        out.add(kv(Format.coins(p.equity()), Format.signed(gain), t.text, t.signed(gain)));
         out.add(kv(day == null ? "Today -" : "Today " + Format.signed(day.profit()) + " · " + day.flips() + " sold", m.slotsUsed() + "/" + m.slots() + " slots",
                 day == null ? t.textDim : t.signed(day.profit()), t.textDim));
         if (layout >= 1) {
@@ -385,7 +456,6 @@ public final class Hud {
         } else if (open.isEmpty() && layout >= 1) {
             out.add(text(ctl.running() ? "No positions: waiting for a flip that passes your rules." : "No positions. Start to trade.", t.textFaint));
         }
-        addExecutor(out, t, layout);
         addWatched(out, t, layout);
         if (layout == 2 || ctx.config.hudShowOpportunities) {
             addOpportunities(out, t);
@@ -400,7 +470,7 @@ public final class Hud {
     }
 
     /**
-     * The dock's sections in priority order: account, positions, executor, inventory, your orders, watchlist,
+     * The dock's sections in priority order: account, positions, inventory, your orders, watchlist,
      * opportunities, activity. The split dock puts the first two on the main side and the rest on the other.
      */
     List<List<Row>> dockSections(long now) {
@@ -421,11 +491,11 @@ public final class Hud {
         } else {
             Api.Manager m = o.manager();
             Api.Control ctl = m.control();
-            Api.Paper p = o.paper();
+            Api.Account p = o.account();
             head.add(new Row(Row.Kind.HEADER, "SkyBz", "", t.accent, 0, 0, 0, 0, 0));
             double gain = p.equity() - p.startedWith();
             head.add(section("ACCOUNT"));
-            head.add(kv("Equity " + Format.coins(p.equity()) + (ctl.dryRun() ? " (paper)" : ""), Format.signed(gain), t.text, t.signed(gain)));
+            head.add(kv("Equity " + Format.coins(p.equity()), Format.signed(gain), t.text, t.signed(gain)));
             Api.Window day = window("day");
             Api.Window hour = window("hour");
             head.add(kv(day == null ? "Today -" : "Today " + Format.signed(day.profit()), day == null ? "" : day.flips() + " sold · " + Math.round(
@@ -467,9 +537,6 @@ public final class Hud {
             }
             sections.add(pos);
         }
-        List<Row> exec = new ArrayList<>();
-        addExecutor(exec, t, 2);
-        sections.add(exec);
         List<Row> inv = new ArrayList<>();
         addInventory(inv, t);
         sections.add(inv);
@@ -627,24 +694,13 @@ public final class Hud {
         if (ctl.killed()) {
             out.add(text("KILL SWITCH ON" + (ctl.killReason() == null ? "" : ": " + ctl.killReason()), t.negative));
         }
-        var st = ExecView.of(ctx.client.orders);
-        if (st != null && st.fault() != null) {
-            out.add(text("Executor fault: " + st.fault(), t.negative));
-        }
-        var x = ExecView.of(ctx.client.orders);
-        if (!ctl.dryRun() && x != null && x.mode() == ExecView.Mode.OFF && ctl.running()) {
-            out.add(text("LIVE but the executor is off: nothing is placed.", t.warning));
-        }
-        if (x != null && x.mode() != ExecView.Mode.OFF && Boolean.FALSE.equals(x.cookie)) {
-            out.add(text("No Cookie Buff: the executor can't open the Bazaar here.", t.warning));
-        }
         Book b = ctx.client.book;
         if (b.lastUpdated > 0 && now - b.lastUpdated > 120_000) {
             out.add(text("Market data is " + Format.duration(now - b.lastUpdated) + " old.", t.warning));
         }
     }
 
-    /** Where a SkyBz order stands against the real book (in paper mode: where it would stand). */
+    /** Where a SkyBz order stands against the real book. */
     private Standing standing(Api.OpenFlip f, Api.Order o, boolean buy) {
         if (o == null) {
             return null;
@@ -676,25 +732,6 @@ public final class Hud {
             out.add(text(prices, t.textDim));
             String gap = st != null && st.state() == Standing.State.OUTBID ? "  behind " + Format.price(st.gap()) : "";
             out.add(kv("exp " + Format.signed(f.expectedProfit()) + gap, Format.duration(now - f.openedAt()), t.signed(f.expectedProfit()), t.textFaint));
-        }
-    }
-
-    private void addExecutor(List<Row> out, Theme t, int layout) {
-        var x = ExecView.of(ctx.client.orders);
-        if (x == null || !ctx.config.hudShowExecutor || (layout == 0 && x.mode() == ExecView.Mode.OFF)) {
-            return;
-        }
-        out.add(section("EXECUTOR"));
-        int mc = switch (x.mode()) {
-            case OFF -> t.textDim;
-            case ASSIST -> t.warning;
-            case AUTO -> t.negative;
-        };
-        var st = ExecView.of(ctx.client.orders);
-        String q = st == null ? "backend ?" : Boolean.TRUE.equals(st.live()) ? (st.queued() == null ? 0 : st.queued()) + " queued" : "paper";
-        out.add(kv(x.mode().name(), q, mc, t.textDim));
-        if (x.mode() != ExecView.Mode.OFF || layout == 2) {
-            out.add(text(x.activity(), t.textFaint));
         }
     }
 
@@ -824,18 +861,9 @@ public final class Hud {
         }
         Api.Control ctl = o.manager().control();
         int bx = right;
-        String paper = ctl.dryRun() ? "PAPER" : "LIVE";
-        bx -= ui.badgeWidth(paper);
-        ui.badge(bx, y, paper, ctl.dryRun() ? t.warning : t.negative);
         String mode = ctl.label();
-        bx -= ui.badgeWidth(mode) + 3;
+        bx -= ui.badgeWidth(mode);
         ui.badge(bx, y, mode, ctl.killed() ? t.negative : ctl.running() ? t.positive : "paused".equals(ctl.mode()) || "liquidating".equals(ctl.mode()) ? t.warning : t.textDim);
-        var x = ExecView.of(ctx.client.orders);
-        if (x != null && x.mode() != ExecView.Mode.OFF) {
-            String e = "EXEC " + x.mode();
-            bx -= ui.badgeWidth(e) + 3;
-            ui.badge(bx, y, e, x.mode() == ExecView.Mode.AUTO ? t.negative : t.warning);
-        }
     }
 
     private void drawToast(Rect r, ClientContext.Toast toast, long now) {

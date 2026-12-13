@@ -12,7 +12,7 @@ public final class Api {
 
     public record Health(String status, String database, Long marketAgeMs, long uptimeMs, String version, int protocol) {}
 
-    public record Control(String mode, boolean killed, String killReason, Long killedAt, boolean dryRun) {
+    public record Control(String mode, boolean killed, String killReason, Long killedAt) {
         public boolean running() {
             return !killed && "running".equals(mode);
         }
@@ -29,7 +29,7 @@ public final class Api {
         }
     }
 
-    public record OpenFlip(String id, String productId, boolean paper, String state, long openedAt, Order buy, List<Order> sells, int held,
+    public record OpenFlip(String id, String productId, String state, long openedAt, Order buy, List<Order> sells, int held,
             int boughtItems, double boughtCoins, int soldItems, double soldCoins, double expectedProfit, boolean stopLoss,
             boolean stopBuying) {
         public int sold() {
@@ -66,9 +66,9 @@ public final class Api {
     public record Manager(Control control, List<OpenFlip> open, double committed, int slots, int slotsUsed, double placedToday, Risk risk,
             boolean buyingDone) {}
 
-    public record Paper(double purse, double locked, double inventory, double equity, double startedWith) {}
+    public record Account(double purse, double locked, double inventory, double equity, double startedWith) {}
 
-    public record Orders(Manager manager, Paper paper, Executor executor) {}
+    public record Orders(Manager manager, Account account, Executor executor) {}
 
     /** The in-game executor as the engine last heard from it (it runs in SkyCoord now). */
     public record Executor(boolean connected, boolean ready, String fault, Integer queued, Long lastSeen, String mode, String player, Double purse,

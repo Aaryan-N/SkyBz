@@ -82,7 +82,7 @@ public final class Hotkeys {
                 }
                 String action = c.running() ? "pause" : "start";
                 ctx.client.control(action, "hotkey").thenAccept(m -> ctx.chat.add(m));
-                return c.running() ? "Pausing: no new flips, open ones keep selling." : "Starting" + (c.dryRun() ? " (paper)." : " (LIVE).");
+                return c.running() ? "Pausing: no new flips, open ones keep selling." : "Starting.";
             }
             case TRADING_STOP -> {
                 if (o == null) {
@@ -98,7 +98,7 @@ public final class Hotkeys {
                 if (!confirmed(a, now)) {
                     return "Press again within 3s to kill: cancels every order and stops all trading.";
                 }
-                // The executor (SkyCoord's) cancels the orders in game in live mode.
+                // SkyCoord cancels the orders in game in live mode.
                 ctx.client.control("kill", "kill switch hotkey").thenAccept(m -> ctx.chat.add(m));
                 return "Kill switch sent.";
             }

@@ -54,7 +54,7 @@ public final class SkyBzMod implements ClientModInitializer {
 
         KeyMapping open = KeyMappingHelper.registerKeyMapping(
                 new KeyMapping("key.skybz.open", InputConstants.Type.KEYBOARD, InputConstants.KEY_RCONTROL, CATEGORY));
-        // The rest: some bound by default (F7-F9 and O are unused by vanilla and SkyBlock), the others for the player to set.
+        // The rest: some bound by default (F7 and O; F8-F10 are SkyCoord's), the others for the player to set.
         java.util.Map<Hotkeys.Action, KeyMapping> keys = new java.util.EnumMap<>(Hotkeys.Action.class);
         for (Hotkeys.Action a : Hotkeys.Action.values()) {
             int def = switch (a) {
@@ -147,6 +147,9 @@ public final class SkyBzMod implements ClientModInitializer {
                         return;
                     }
                     Minecraft mc = Minecraft.getInstance();
+                    // SkyCoord's panel in the top-right corner: what it takes there (an AtomicInteger it shares).
+                    ctx.reservedTopRight = FabricLoader.getInstance().getObjectShare().get("skycoord:reserved_top_right")
+                            instanceof java.util.concurrent.atomic.AtomicInteger a ? a.get() : 0;
                     try {
                         hud.render(hudCanvas.begin(graphics, mc.font, graphics.guiWidth(), graphics.guiHeight()), System.currentTimeMillis(),
                                 McCompat.menuOpen());
@@ -174,14 +177,14 @@ public final class SkyBzMod implements ClientModInitializer {
             for (String sub : List.of("help", "status", "start", "pause", "stop", "resetkill")) {
                 root.then(ClientCommands.literal(sub).executes(c -> run(c, commands, sub, null)));
             }
-            for (String sub : List.of("kill", "token", "url", "hud", "exec")) {
+            for (String sub : List.of("kill", "token", "url", "hud")) {
                 root.then(ClientCommands.literal(sub)
                         .executes(c -> run(c, commands, sub, null))
                         .then(ClientCommands.argument("value", StringArgumentType.greedyString())
                                 .executes(c -> run(c, commands, sub, StringArgumentType.getString(c, "value")))));
             }
-            for (String page : List.of("orders", "positions", "flips", "market", "watchlist", "myorders", "alerts", "activity", "executor", "limits",
-                    "safety", "strategy", "hud", "menus", "chat", "settings")) {
+            for (String page : List.of("orders", "positions", "flips", "market", "watchlist", "myorders", "alerts", "activity", "stash",
+                    "strategy", "hud", "menus", "chat", "settings")) {
                 root.then(ClientCommands.literal(page).executes(c -> {
                     pendingPage = page;
                     return 1;

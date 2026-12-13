@@ -192,7 +192,7 @@ final class SettingsPages {
 
     private void hud(Form f) {
         ClientConfig c = ctx.config;
-        f.section("HUD", "The Dock fills one side of the screen from top to bottom: the account, every position, the executor, your inventory "
+        f.section("HUD", "The Dock fills one side of the screen from top to bottom: the account, every position, your inventory "
                 + "and stash, your orders, the watchlist and recent activity. The smaller layouts sit in a corner.");
         boolean on = f.toggle("hud", "Show the HUD", c.hudEnabled, null);
         String layout = f.choice("hudLayout", "Layout", LAYOUTS.get(c.hudLayout), LAYOUTS, null);
@@ -221,20 +221,19 @@ final class SettingsPages {
         boolean offline = f.toggle("hudOffline", "Show while offline", c.hudWhenOffline, "A status line when the backend can't be reached");
 
         f.section("SECTIONS", null);
-        boolean exec = f.toggle("hudExec", "Executor", c.hudShowExecutor, null);
         boolean inv = f.toggle("hudInv", "Inventory and stash", c.hudShowInventory, "Free slots, stash and items waiting to be listed");
         boolean watched = f.toggle("hudWatched", "Your orders", c.hudShowWatched, "From Manage Orders, with top / matched / outbid");
         boolean watch = f.toggle("hudWatch", "Watchlist", c.hudShowWatchlist, "Your bookmarked products' prices");
         boolean opps = f.toggle("hudOpps", "Best opportunities", c.hudShowOpportunities, null);
         boolean act = f.toggle("hudAct", "Recent activity", c.hudShowActivity, "Dock only");
         if (dock && c.hudDockSplit) {
-            f.note("With both sides, the account and positions sit on the account side; the scoreboard, executor, inventory, your orders, "
+            f.note("With both sides, the account and positions sit on the account side; the scoreboard, inventory, your orders, "
                     + "watchlist, opportunities and activity on the other.", ui.t.textDim);
         }
 
         int newLayout = Math.max(0, LAYOUTS.indexOf(layout));
         int newCorner = dock ? (SIDES.indexOf(where) == 1 ? 1 : 0) : Math.max(0, CORNERS.indexOf(where));
-        if (on != c.hudEnabled || newLayout != c.hudLayout || newCorner != c.hudCorner || offline != c.hudWhenOffline || exec != c.hudShowExecutor
+        if (on != c.hudEnabled || newLayout != c.hudLayout || newCorner != c.hudCorner || offline != c.hudWhenOffline
                 || inv != c.hudShowInventory || watched != c.hudShowWatched || watch != c.hudShowWatchlist || opps != c.hudShowOpportunities
                 || act != c.hudShowActivity || split != c.hudDockSplit || replace != c.hudReplaceScoreboard) {
             c.hudDockSplit = split;
@@ -243,7 +242,6 @@ final class SettingsPages {
             c.hudLayout = newLayout;
             c.hudCorner = newCorner;
             c.hudWhenOffline = offline;
-            c.hudShowExecutor = exec;
             c.hudShowInventory = inv;
             c.hudShowWatched = watched;
             c.hudShowWatchlist = watch;
@@ -268,7 +266,7 @@ final class SettingsPages {
         num(f, "nOvScale", "Panel scale", c.overlayScale, NumKind.DEC, "x", "0.5 to 2", v -> c.overlayScale = (float) v);
 
         f.section("INSTANT TRADE PROTECTION", "Sell Instantly, Sell Inventory Now, Sell Sacks Now and Buy Instantly need several quick clicks, so a "
-                + "stray click can't dump your items. Only your clicks: the executor is never slowed.");
+                + "stray click can't dump your items. Only your clicks: SkyCoord's are never slowed.");
         boolean protect = f.toggle("protect", "Protect instant trades", c.protectInstant, null);
         num(f, "nProtClicks", "Clicks needed", c.protectClicks, NumKind.INT, "within 2 s", "2 to 10", v -> c.protectClicks = (int) v);
         num(f, "nProtMin", "Only above", c.protectMinCoins, NumKind.COINS, "coins", "0 protects every instant trade", v -> c.protectMinCoins = v);
@@ -366,8 +364,8 @@ final class SettingsPages {
         f.value("Used today", Format.coins(ctx.dailyUsed(System.currentTimeMillis())) + " of " + Format.coins(c.dailyLimitCoins)
                 + " (orders set up while the game was open; resets at midnight GMT)", ui.t.text);
 
-        f.section("KEYS", "Options > Controls > SkyBz. Start/pause and the kill switch work inside menus too; the executor keys are SkyCoord's.");
-        f.note("Open this window: Right Control · Executor off: F10 · Trading: F7 · Assist: F8 · Auto: F9 · Manage Orders: O", ui.t.textDim);
+        f.section("KEYS", "Options > Controls > SkyBz. Start/pause and the kill switch work inside menus too; F8, F9 and F10 are SkyCoord's.");
+        f.note("Open this window: Right Control · Trading: F7 · Manage Orders: O · SkyCoord: F8 arm, F9 menu, F10 stop everything", ui.t.textDim);
         f.note("Also: " + String.join(" · ", java.util.Arrays.stream(Hotkeys.Action.values()).map(k -> k.description).toList()), ui.t.textFaint);
 
         float newScale = "Auto".equals(scale) ? 0f : (float) Double.parseDouble(scale);

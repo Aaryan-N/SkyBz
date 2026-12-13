@@ -58,7 +58,7 @@ class CommandsTest {
         connect("secret-token");
         poll();
         List<String> lines = commands.run("status", null);
-        assertThat(lines.get(0)).startsWith("STOPPED (paper trading)");
+        assertThat(lines.get(0)).startsWith("STOPPED");
         assertThat(lines).anyMatch(l -> l.startsWith("Equity ")).anyMatch(l -> l.contains("open flips"));
     }
 

@@ -7,7 +7,7 @@ import java.util.regex.Pattern;
 
 /**
  * The words Hypixel's Bazaar uses in its menus and chat. They are written from memory of the game, not read from it:
- * turn on record mode ({@code /skybz exec record}) and compare with {@code config/skybz/menus.log} before trusting
+ * compare with real menus before trusting
  * AUTO mode. Everything that has to match lives here, so calibrating means editing this file only.
  */
 public final class BazaarText {
