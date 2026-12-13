@@ -62,6 +62,8 @@ public final class BackendClient {
     public volatile Status status = Status.CONNECTING;
     public volatile String lastError;
     public volatile long lastOk;
+    /** Round trip of the last health check in milliseconds (-1 before one answered). */
+    public volatile double pingMs = -1;
     public volatile Api.Health health;
     public volatile Api.Orders orders;
     public volatile Api.Flips flips;
@@ -176,7 +178,9 @@ public final class BackendClient {
         }
         try {
             orders = get("/api/v1/orders", Api.Orders.class);
+            long t0 = System.nanoTime();
             health = get("/health", Api.Health.class);
+            pingMs = (System.nanoTime() - t0) / 1e6;
             pollNotices();
             if (now - flipsAt >= FLIPS_EVERY_MS) {
                 flips = get("/api/v1/flips?limit=100", Api.Flips.class);

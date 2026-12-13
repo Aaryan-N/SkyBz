@@ -100,6 +100,12 @@ public final class SkyCoordBridge implements Participant {
         }
         // SkyCoord arms the executor once this says the engine answers (a hand-over waits for it).
         m.put(StatusKeys.BACKEND, c.client.status == dev.skybz.client.net.BackendClient.Status.ONLINE ? "up" : "down");
+        // SkyCoord's connection line (bottom left) while the Bazaar has the game.
+        m.put(StatusKeys.PING, c.client.pingMs);
+        var h = c.client.health;
+        if (h != null && h.marketAgeMs() != null) {
+            m.put(StatusKeys.LINK, "market " + Math.max(0, h.marketAgeMs() / 1000) + "s old");
+        }
         Api.Orders o = c.client.orders;
         if (o != null && o.manager() != null) {
             Api.Manager mg = o.manager();
